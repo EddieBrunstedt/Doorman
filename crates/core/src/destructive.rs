@@ -1,12 +1,10 @@
-use crate::audit::Actor;
 use crate::context::CoreDeps;
 use crate::error::{Error, Result};
 use crate::passkey::PasskeyManager;
-use crate::reauth::{ReauthAction, ReauthManager, ReauthPolicy, ReauthProof};
-use crate::recovery_cool_down::RecoveryCoolDown;
+use crate::reauth::{Cleared, Gated, ReauthAction, ReauthGate, ReauthProof};
 use crate::security_notice::{SecurityNotice, SecurityNotices};
 use crate::session::{ResolvedSession, SessionContext};
-use crate::session_records::{LiveSession, SessionRecords};
+use crate::session_records::SessionRecords;
 use crate::storage::SessionId;
 use crate::user::UserManager;
 
@@ -38,27 +36,10 @@ pub enum CurrentSession {
     Ended,
 }
 
-// Only the gate builds one, and every destructive action's implementation takes one, so none of
-// them can run without passing it.
-pub(crate) struct Cleared {
-    session: LiveSession,
-}
-
-impl Cleared {
-    pub(crate) fn session(&self) -> &LiveSession {
-        &self.session
-    }
-
-    pub(crate) fn actor(&self) -> Actor {
-        self.session.actor()
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct DestructiveActions {
     records: SessionRecords,
-    reauth: ReauthManager,
-    policy: ReauthPolicy,
+    gate: ReauthGate,
     notices: SecurityNotices,
     passkey: PasskeyManager,
     user: UserManager,
@@ -67,15 +48,13 @@ pub(crate) struct DestructiveActions {
 impl DestructiveActions {
     pub(crate) fn new(
         deps: &CoreDeps,
-        reauth: ReauthManager,
-        policy: ReauthPolicy,
+        gate: ReauthGate,
         passkey: PasskeyManager,
         user: UserManager,
     ) -> Self {
         Self {
             records: deps.sessions.clone(),
-            reauth,
-            policy,
+            gate,
             notices: deps.notices.clone(),
             passkey,
             user,
@@ -99,8 +78,10 @@ impl DestructiveActions {
             tracing::info!(outcome = "acting_session", "session revoke refused");
             return Err(Error::ActingSessionNotRevocable);
         }
+        let gated = Gated::DestructiveAction(action.reauth_action());
         let cleared = self
-            .clear(action.reauth_action(), session, proof.as_ref(), context)
+            .gate
+            .clear(gated, session, proof.as_ref(), context)
             .await?;
         match action {
             DestructiveAction::DeleteUser => {
@@ -128,25 +109,6 @@ impl DestructiveActions {
                 Ok(CurrentSession::Ended)
             }
         }
-    }
-
-    async fn clear(
-        &self,
-        action: ReauthAction,
-        session: &ResolvedSession,
-        proof: Option<&ReauthProof>,
-        context: SessionContext,
-    ) -> Result<Cleared> {
-        let session = self.records.reread(session, context).await?;
-        RecoveryCoolDown::refuse_destructive_action(&session)?;
-        if self.policy.requires(action) {
-            let Some(proof) = proof else {
-                tracing::info!(outcome = "proof_required", "reauth required");
-                return Err(Error::ReauthRequired);
-            };
-            self.reauth.verify(&session, proof).await?;
-        }
-        Ok(Cleared { session })
     }
 
     async fn log_out_everywhere(&self, cleared: Cleared) -> Result<()> {

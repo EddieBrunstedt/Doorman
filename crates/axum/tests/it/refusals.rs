@@ -148,6 +148,7 @@ async fn deleting_the_acting_session_logs_out_without_a_gate() {
 
 #[derive(Debug, Clone, Copy)]
 enum Gated {
+    AddPasskey,
     DeleteUser,
     RemovePasskey,
     RevokeAnotherSession,
@@ -159,6 +160,7 @@ enum Gated {
 #[tokio::test]
 async fn gated_routes_require_and_accept_a_reauthentication() {
     for gated in [
+        Gated::AddPasskey,
         Gated::DeleteUser,
         Gated::RemovePasskey,
         Gated::RevokeAnotherSession,
@@ -184,10 +186,12 @@ async fn gated_routes_require_and_accept_a_reauthentication() {
         let (auth, mut authenticator) = app.signup("owner@example.com").await;
         let other = app.log_in_again(&mut authenticator).await;
         let (method, path) = match gated {
+            Gated::AddPasskey => (Method::POST, "/auth/passkey/register/start".to_owned()),
             Gated::DeleteUser => (Method::DELETE, "/auth/user".to_owned()),
             Gated::RemovePasskey => {
                 let mut backup = ResidentAuthenticator::new(&rp_origin());
-                let extra = app.register_passkey(&mut backup, &auth).await;
+                let proof = app.reauth(&mut authenticator, &auth).await;
+                let extra = app.register_passkey(&mut backup, &auth, Some(proof)).await;
                 (
                     Method::DELETE,
                     format!("/auth/passkey/{}", extra.credential_id),
@@ -225,6 +229,10 @@ async fn gated_routes_require_and_accept_a_reauthentication() {
             .json(&body(Some(proof)))
             .send()
             .await;
-        assert_eq!(accepted.status, StatusCode::NO_CONTENT, "{gated:?}");
+        let succeeded = match gated {
+            Gated::AddPasskey => StatusCode::OK,
+            _ => StatusCode::NO_CONTENT,
+        };
+        assert_eq!(accepted.status, succeeded, "{gated:?}");
     }
 }

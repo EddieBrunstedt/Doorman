@@ -50,7 +50,7 @@ Passkey-only authentication for a single application: passkeys are the only way 
 
 **Recovery cool-down**: The period after a recovery during which destructive actions are refused to every session that started from the recovered passkey, or from a passkey added in one of those sessions, and none of those passkeys can re-authenticate. The user's other passkeys and their sessions are unaffected. `cool_down` is its spelling in identifiers. _Avoid_: restricted session, cooldown
 
-**Re-authentication**: Proving possession of a passkey again, within an existing session, right before a destructive action. `reauth` is the accepted abbreviation in identifiers. _Avoid_: step-up
+**Re-authentication**: Proving possession of a passkey again, within an existing session, right before a destructive action or adding a passkey. `reauth` is the accepted abbreviation in identifiers. _Avoid_: step-up
 
 **Record stores**: The stores that hold users and their passkeys. Their rows never expire; they last until doorman deletes them. `records` is their spelling in identifiers. _Avoid_: system of record, durable
 

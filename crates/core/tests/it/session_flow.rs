@@ -186,7 +186,7 @@ impl SessionWrite {
         let sessions = &h.session_manager;
         match self {
             Self::StartPasskeyRegistration => sessions
-                .start_passkey_registration(session, request_context())
+                .start_passkey_registration(session, None, request_context())
                 .await
                 .map(drop),
             Self::FinishPasskeyRegistration => {
@@ -254,7 +254,7 @@ async fn a_session_that_ended_after_it_was_resolved_writes_nothing() {
             let session = alice.session.session.clone();
             let pending = h
                 .session_manager
-                .start_passkey_registration(&session, request_context())
+                .start_passkey_registration(&session, None, request_context())
                 .await
                 .expect("start while live");
             end.apply(&h, &session).await;
@@ -608,9 +608,10 @@ async fn every_event_a_session_causes_names_it_and_the_request_not_the_login() {
             .await
             .map(drop),
             ActingRequest::AddPasskey => {
+                let proof = reauth_proof(&h, current, &mut alice.authenticator).await;
                 let (challenge_id, ccr) = h
                     .session_manager
-                    .start_passkey_registration(current, request.clone())
+                    .start_passkey_registration(current, Some(proof), request.clone())
                     .await
                     .expect("start passkey registration");
                 let response = authenticator().do_registration(ccr);

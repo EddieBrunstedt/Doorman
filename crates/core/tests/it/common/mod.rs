@@ -826,14 +826,14 @@ pub async fn register_passkey(
     name: Option<&str>,
 ) -> StoredPasskey {
     let session = stored_session(h, user, None).await;
-    let (challenge_id, ccr) = h
-        .session_manager
-        .start_passkey_registration(&session, request_context())
+    // A fixture gives the user a passkey whatever reauthentication policy the test runs under.
+    let sessions = h.another_process().sessions;
+    let (challenge_id, ccr) = sessions
+        .start_passkey_registration(&session, None, request_context())
         .await
         .expect("start_registration");
     let response = wa.do_registration(ccr);
-    let registered = h
-        .session_manager
+    let registered = sessions
         .finish_passkey_registration(
             &session,
             challenge_id,

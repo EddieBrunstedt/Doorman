@@ -11,8 +11,9 @@ use axum::routing::get;
 use doorman_axum::config::CookieConfig;
 use doorman_axum::dto::{
     AuthResponse, DpopAuthResponse, PasskeyAuthenticateFinishRequest, PasskeyChallenge, PasskeyDto,
-    PasskeyRegisterFinishRequest, Reauthentication, RecoveryRedeemRequest, RecoveryRequest,
-    RegistrationFinishRequest, SessionDto, SignupRedeemRequest, SignupRequest, UserDto,
+    PasskeyRegisterFinishRequest, PasskeyRegisterStartRequest, Reauthentication,
+    RecoveryRedeemRequest, RecoveryRequest, RegistrationFinishRequest, SessionDto,
+    SignupRedeemRequest, SignupRequest, UserDto,
 };
 use doorman_axum::extractors::AuthUser;
 use doorman_axum::{AuthService, AuthServiceBuilder, PurgeSchedule};
@@ -466,12 +467,13 @@ impl TestApp {
         &self,
         authenticator: &mut ResidentAuthenticator,
         session: &TestSession,
+        reauthentication: Option<Reauthentication>,
     ) -> PasskeyDto {
-        let start = self
-            .post("/auth/passkey/register/start")
-            .session(session)
-            .send()
-            .await;
+        let mut start = self.post("/auth/passkey/register/start").session(session);
+        if reauthentication.is_some() {
+            start = start.json(&PasskeyRegisterStartRequest { reauthentication });
+        }
+        let start = start.send().await;
         assert_eq!(start.status, StatusCode::OK);
         let challenge: PasskeyChallenge<CreationChallengeResponse> = start.json();
 

@@ -6,11 +6,12 @@ use axum::routing::{delete, get, post};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use doorman_core::destructive::DestructiveAction;
+use doorman_core::reauth::ReauthProof;
 use webauthn_rs::prelude::{CreationChallengeResponse, RequestChallengeResponse};
 
 use crate::dto::{
     DestructiveActionRequest, PasskeyAuthenticateFinishRequest, PasskeyChallenge, PasskeyDto,
-    PasskeyRegisterFinishRequest, PasskeyRenameRequest,
+    PasskeyRegisterFinishRequest, PasskeyRegisterStartRequest, PasskeyRenameRequest,
 };
 use crate::error::ErrorResponse;
 use crate::extractors::{AuthSession, RequestContext};
@@ -31,11 +32,16 @@ async fn register_start(
     State(state): State<AuthState>,
     auth: AuthSession,
     RequestContext(context): RequestContext,
+    body: Option<Json<PasskeyRegisterStartRequest>>,
 ) -> Result<Json<PasskeyChallenge<CreationChallengeResponse>>, ErrorResponse> {
+    let proof = body
+        .and_then(|Json(b)| b.reauthentication)
+        .map(ReauthProof::try_from)
+        .transpose()?;
     let (id, options) = state
         .core
         .sessions
-        .start_passkey_registration(&auth.session, context)
+        .start_passkey_registration(&auth.session, proof, context)
         .await?;
     Ok(Json(PasskeyChallenge {
         challenge_id: id.0.to_string(),

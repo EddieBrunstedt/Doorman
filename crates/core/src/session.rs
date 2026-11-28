@@ -17,7 +17,7 @@ use crate::dpop::{DpopOrigin, DpopProof, ProvenDpopKey};
 use crate::error::Result;
 use crate::lifetime::Lifetime;
 use crate::passkey::PasskeyManager;
-use crate::reauth::{ReauthManager, ReauthProof};
+use crate::reauth::{Gated, ReauthGate, ReauthProof};
 use crate::recovery_cool_down::RecoveryCoolDown;
 use crate::session_records::SessionRecords;
 use crate::storage::{
@@ -259,7 +259,7 @@ pub struct SessionManager {
     records: SessionRecords,
     users: UserRecords,
     passkey: PasskeyManager,
-    reauth: ReauthManager,
+    gate: ReauthGate,
     destructive: DestructiveActions,
 }
 
@@ -267,14 +267,14 @@ impl SessionManager {
     pub(crate) fn new(
         deps: &CoreDeps,
         passkey: PasskeyManager,
-        reauth: ReauthManager,
+        gate: ReauthGate,
         destructive: DestructiveActions,
     ) -> Self {
         Self {
             records: deps.sessions.clone(),
             users: UserRecords::new(deps),
             passkey,
-            reauth,
+            gate,
             destructive,
         }
     }
@@ -317,13 +317,18 @@ impl SessionManager {
             .await
     }
 
+    #[tracing::instrument(skip_all, fields(user_id = %session.user_id, session_id = %session.id))]
     pub async fn start_passkey_registration(
         &self,
         session: &ResolvedSession,
+        proof: Option<ReauthProof>,
         context: SessionContext,
     ) -> Result<(PasskeyChallengeId, CreationChallengeResponse)> {
-        let session = self.records.reread(session, context).await?;
-        self.passkey.start_registration(&session).await
+        let cleared = self
+            .gate
+            .clear(Gated::AddPasskey, session, proof.as_ref(), context)
+            .await?;
+        self.passkey.start_registration(cleared).await
     }
 
     pub async fn finish_passkey_registration(
@@ -362,8 +367,7 @@ impl SessionManager {
         session: &ResolvedSession,
         context: SessionContext,
     ) -> Result<(PasskeyChallengeId, RequestChallengeResponse)> {
-        let session = self.records.reread(session, context).await?;
-        self.reauth.start(&session).await
+        self.gate.start(session, context).await
     }
 
     pub async fn perform(

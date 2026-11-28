@@ -12,7 +12,6 @@ use crate::assertion::{AssertionVerifier, VerifiedAssertion};
 use crate::audit::{Actor, AuditDispatch, AuditEventKind};
 use crate::challenge::PasskeyChallenges;
 use crate::context::CoreDeps;
-use crate::destructive::Cleared;
 use crate::error::{Error, Result};
 use crate::lifetime::Lifetime;
 use crate::metrics::{MetricEvent, MetricSink};
@@ -20,6 +19,7 @@ use crate::passkey_registration::{
     PasskeyRegistrations, RegisteredPasskey, RegistrationFinish, RegistrationSource,
 };
 use crate::rate_limit::{Attempt, RateLimitEnforcer};
+use crate::reauth::Cleared;
 use crate::relying_party::RelyingParty;
 use crate::security_notice::{SecurityNotice, SecurityNotices};
 use crate::session::{IssuedSession, RequestTransport, SessionContext};
@@ -139,14 +139,17 @@ impl PasskeyManager {
         &self.config.relying_party
     }
 
-    #[tracing::instrument(skip(self, session), fields(method = "passkey", user_id = %session.user_id))]
+    #[tracing::instrument(
+        skip(self, cleared),
+        fields(method = "passkey", user_id = %cleared.session().user_id),
+    )]
     pub(crate) async fn start_registration(
         &self,
-        session: &LiveSession,
+        cleared: Cleared,
     ) -> Result<(PasskeyChallengeId, CreationChallengeResponse)> {
         let started = self
             .registrations
-            .start(RegistrationSource::Session(session))
+            .start(RegistrationSource::Session(cleared.session()))
             .await?
             .map_err(OwnerRefusal::into_error)?;
         Ok((started.challenge_id, started.options))

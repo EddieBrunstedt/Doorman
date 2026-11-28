@@ -24,8 +24,8 @@ use crate::session::{ResolvedSession, SessionContext};
 use crate::session_records::LiveSession;
 use crate::storage::{
     AuthenticationPurpose, PasskeyChallengeId, PasskeyChallengeStore, PasskeyStore,
-    RegistrationPurpose, SessionId, StoredPasskeyAuthentication, StoredPasskeyRegistration, User,
-    UserId,
+    RegistrationPurpose, SessionId, StoredPasskey, StoredPasskeyAuthentication,
+    StoredPasskeyRegistration, User, UserId,
 };
 use crate::user_records::{OwnerRefusal, UserRecords};
 
@@ -307,25 +307,29 @@ struct ReauthChallengeState {
 }
 
 impl PasskeyChallenges {
-    pub(crate) async fn issue_reauth(
+    pub(crate) async fn passkeys_that_can_reauthenticate(
         &self,
-        session: &ResolvedSession,
-    ) -> Result<(PasskeyChallengeId, RequestChallengeResponse)> {
-        let stored = self
-            .passkeys
-            .list_passkeys_for_user(session.user_id)
-            .await?;
+        user_id: UserId,
+    ) -> Result<Vec<StoredPasskey>> {
+        let stored = self.passkeys.list_passkeys_for_user(user_id).await?;
         if stored.is_empty() {
-            tracing::warn!(outcome = "no_passkeys", "reauth start refused");
+            tracing::warn!(outcome = "no_passkeys", "reauth refused");
             return Err(Error::PasskeyNotFound);
         }
         // webauthn-rs accepts a proof only from a passkey the challenge names, so leaving one out
         // refuses it. A passkey's cool-down is fixed when it is registered, so one left in can't
         // enter cool-down before the proof comes back.
-        let stored = RecoveryCoolDown::refuse_reauthentication(stored, self.clock.now())
-            .inspect_err(|_| {
-                tracing::info!(outcome = "recovery_cool_down", "reauth start refused")
-            })?;
+        RecoveryCoolDown::refuse_reauthentication(stored, self.clock.now())
+            .inspect_err(|_| tracing::info!(outcome = "recovery_cool_down", "reauth refused"))
+    }
+
+    pub(crate) async fn issue_reauth(
+        &self,
+        session: &ResolvedSession,
+    ) -> Result<(PasskeyChallengeId, RequestChallengeResponse)> {
+        let stored = self
+            .passkeys_that_can_reauthenticate(session.user_id)
+            .await?;
         let passkeys = stored
             .iter()
             .map(|c| passkey_format::decode(&c.passkey))

@@ -181,6 +181,12 @@ pub struct RegistrationFinishRequest {
     pub name: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PasskeyRegisterStartRequest {
+    #[serde(default)]
+    pub reauthentication: Option<Reauthentication>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PasskeyRegisterFinishRequest {
     pub challenge_id: String,

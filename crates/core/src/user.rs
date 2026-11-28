@@ -1,10 +1,10 @@
 use crate::audit::{AuditDispatch, AuditEventKind};
 use crate::context::CoreDeps;
-use crate::destructive::Cleared;
 use crate::email::{EmailAddress, Mailer};
 use crate::email_link::{EmailLinks, Issued, LinkTemplate};
 use crate::error::{Error, Result};
 use crate::lifetime::Lifetime;
+use crate::reauth::Cleared;
 use crate::security_notice::{SecurityNotice, SecurityNotices};
 use crate::session::SessionContext;
 use crate::storage::{EmailLinkPurpose, User};

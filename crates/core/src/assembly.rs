@@ -12,7 +12,7 @@ use crate::passkey::{PasskeyConfig, PasskeyManager};
 use crate::passkey_registration::PasskeyRegistrations;
 use crate::purge::PurgeSummary;
 use crate::rate_limit::{RateLimitEnforcer, RateLimiting};
-use crate::reauth::{ReauthManager, ReauthPolicy};
+use crate::reauth::{ReauthGate, ReauthPolicy};
 use crate::recovery::{RecoveryConfig, RecoveryManager};
 use crate::security_notice::{NoticePolicy, SecurityNotices};
 use crate::session::{SessionConfig, SessionManager};
@@ -174,7 +174,7 @@ impl AuthCoreBuilder {
         )
         .with_metrics(metrics);
 
-        let reauth = ReauthManager::new(&deps, &passkey_config);
+        let gate = ReauthGate::new(&deps, &passkey_config, reauth_policy);
 
         let registrations =
             PasskeyRegistrations::new(&deps, &passkey_config, recovery_config.cool_down);
@@ -189,15 +189,10 @@ impl AuthCoreBuilder {
 
         let operator = OperatorManager::new(&deps, passkey.clone());
 
-        let destructive = DestructiveActions::new(
-            &deps,
-            reauth.clone(),
-            reauth_policy,
-            passkey.clone(),
-            user.clone(),
-        );
+        let destructive =
+            DestructiveActions::new(&deps, gate.clone(), passkey.clone(), user.clone());
 
-        let sessions = SessionManager::new(&deps, passkey.clone(), reauth, destructive);
+        let sessions = SessionManager::new(&deps, passkey.clone(), gate, destructive);
 
         AuthCore {
             sessions,

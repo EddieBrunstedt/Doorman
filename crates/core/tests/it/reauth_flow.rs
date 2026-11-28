@@ -124,6 +124,171 @@ async fn every_destructive_action_refuses_cool_down_before_the_policy_asks_for_a
 }
 
 #[tokio::test]
+async fn adding_a_passkey_needs_a_proof_whenever_any_action_does() {
+    let listed = |action: ReauthAction| match action {
+        ReauthAction::DeleteUser
+        | ReauthAction::RequestEmailChange
+        | ReauthAction::RemovePasskey
+        | ReauthAction::RevokeOtherSessions
+        | ReauthAction::RevokeAnotherSession => action,
+    };
+    let every_reauth_action = [
+        ReauthAction::DeleteUser,
+        ReauthAction::RequestEmailChange,
+        ReauthAction::RemovePasskey,
+        ReauthAction::RevokeOtherSessions,
+        ReauthAction::RevokeAnotherSession,
+    ]
+    .map(listed);
+    for action in every_reauth_action {
+        let h = Harness::builder()
+            .reauth_policy(ReauthPolicy::required_for([action]))
+            .build();
+        let mut alice = logged_in_user(&h, "alice@example.com").await;
+        let current = alice.session.session.clone();
+
+        // Without this gate, a stolen session could add a passkey of its own and re-authenticate
+        // with it for the action the policy lists.
+        let refused = h
+            .session_manager
+            .start_passkey_registration(&current, None, request_context())
+            .await;
+        assert!(
+            matches!(refused, Err(Error::ReauthRequired)),
+            "adding a passkey without a proof while {action:?} needs one: got {refused:?}",
+        );
+
+        let proof = fresh_proof(&h, &current, &mut alice.authenticator).await;
+        h.session_manager
+            .start_passkey_registration(&current, Some(proof), request_context())
+            .await
+            .unwrap_or_else(|err| {
+                panic!("adding a passkey with a proof under {action:?}: {err:?}")
+            });
+    }
+}
+
+#[tokio::test]
+async fn a_session_in_recovery_cool_down_still_needs_a_proof_to_add_a_passkey() {
+    let h = gated_harness();
+    let mut alice = logged_in_user(&h, "alice@example.com").await;
+    let until = h.clock.now() + chrono::Duration::hours(1);
+    let in_cool_down = session_in_cool_down_for(&h, &alice.user, until).await;
+
+    // A passkey added here would leave cool-down at `until` and could then re-authenticate, so a
+    // stolen recovery session must not add one without a proof.
+    let refused = h
+        .session_manager
+        .start_passkey_registration(&in_cool_down, None, request_context())
+        .await;
+    assert!(
+        matches!(refused, Err(Error::ReauthRequired)),
+        "adding a passkey in cool-down without a proof: got {refused:?}",
+    );
+
+    // A user who still holds a passkey outside cool-down can prove it, and the added passkey
+    // inherits the session's cool-down.
+    let proof = fresh_proof(&h, &in_cool_down, &mut alice.authenticator).await;
+    let (challenge_id, ccr) = h
+        .session_manager
+        .start_passkey_registration(&in_cool_down, Some(proof), request_context())
+        .await
+        .expect("a passkey outside cool-down clears adding another");
+    let response = authenticator().do_registration(ccr);
+    let added = h
+        .session_manager
+        .finish_passkey_registration(
+            &in_cool_down,
+            challenge_id,
+            &response,
+            Some("backup".into()),
+            request_context(),
+        )
+        .await
+        .expect("finish registration");
+    assert_eq!(added.recovery_cool_down_until, Some(until));
+}
+
+#[tokio::test]
+async fn adding_a_passkey_in_cool_down_names_cool_down_when_no_passkey_can_reauthenticate() {
+    let h = gated_harness();
+    let user = make_user(&h, "recovered@example.com").await;
+    let mut recovered_wa = authenticator();
+    let until = h.clock.now() + chrono::Duration::hours(1);
+    register_passkey_in_cool_down(&h, &user, &mut recovered_wa, until).await;
+    let in_cool_down = session_in_cool_down_for(&h, &user, until).await;
+
+    let refused = h
+        .session_manager
+        .start_passkey_registration(&in_cool_down, None, request_context())
+        .await;
+    assert!(
+        matches!(refused, Err(Error::RecoveryCoolDownActive)),
+        "no passkey can re-authenticate yet: got {refused:?}",
+    );
+
+    // Once the cool-down lapses, the same session is asked for a proof and the recovered passkey
+    // can provide it.
+    h.clock.advance(chrono::Duration::hours(1));
+    let refused = h
+        .session_manager
+        .start_passkey_registration(&in_cool_down, None, request_context())
+        .await;
+    assert!(
+        matches!(refused, Err(Error::ReauthRequired)),
+        "after cool-down lapses, a proof is required: got {refused:?}",
+    );
+    let proof = fresh_proof(&h, &in_cool_down, &mut recovered_wa).await;
+    h.session_manager
+        .start_passkey_registration(&in_cool_down, Some(proof), request_context())
+        .await
+        .expect("recovered passkey can clear adding another once cool-down lapses");
+}
+
+#[tokio::test]
+async fn a_gated_step_names_why_reauth_is_impossible_when_no_passkey_can_reauthenticate() {
+    let h = gated_harness();
+
+    // A user who holds no passkeys at all cannot re-authenticate for any gated step.
+    let no_passkeys = make_user(&h, "no-passkeys@example.com").await;
+    let session = session_for(&h, &no_passkeys).await;
+    let refused = perform(&h, &session, DestructiveAction::DeleteUser, None).await;
+    assert!(
+        matches!(refused, Err(Error::PasskeyNotFound)),
+        "destructive action with no passkeys: got {refused:?}",
+    );
+    let refused = h
+        .session_manager
+        .start_passkey_registration(&session, None, request_context())
+        .await;
+    assert!(
+        matches!(refused, Err(Error::PasskeyNotFound)),
+        "adding a passkey with no passkeys: got {refused:?}",
+    );
+
+    // Even a session outside cool-down gets RecoveryCoolDownActive when every passkey the user
+    // holds is in cool-down.
+    let only_cool_down = make_user(&h, "only-cool-down@example.com").await;
+    let mut wa = authenticator();
+    let until = h.clock.now() + chrono::Duration::hours(1);
+    register_passkey_in_cool_down(&h, &only_cool_down, &mut wa, until).await;
+    let ordinary = session_for(&h, &only_cool_down).await;
+    let refused = perform(&h, &ordinary, DestructiveAction::DeleteUser, None).await;
+    assert!(
+        matches!(refused, Err(Error::RecoveryCoolDownActive)),
+        "destructive action when every passkey is in cool-down: got {refused:?}",
+    );
+    let refused = h
+        .session_manager
+        .start_passkey_registration(&ordinary, None, request_context())
+        .await;
+    assert!(
+        matches!(refused, Err(Error::RecoveryCoolDownActive)),
+        "adding a passkey when every passkey is in cool-down: got {refused:?}",
+    );
+}
+
+#[tokio::test]
 async fn gated_action_with_fresh_proof_succeeds_and_audits() {
     let h = gated_harness();
     let user = make_user(&h, "owner@example.com").await;
@@ -586,14 +751,15 @@ async fn register_passkey_in_cool_down(
     cool_down_until: chrono::DateTime<chrono::Utc>,
 ) -> StoredPasskey {
     let session = session_in_cool_down_for(h, user, cool_down_until).await;
-    let (challenge_id, ccr) = h
-        .session_manager
-        .start_passkey_registration(&session, request_context())
+    // A fixture gives the user a passkey in cool-down whatever reauthentication policy the test
+    // runs under.
+    let sessions = h.another_process().sessions;
+    let (challenge_id, ccr) = sessions
+        .start_passkey_registration(&session, None, request_context())
         .await
         .expect("start registration");
     let response = wa.do_registration(ccr);
-    let registered = h
-        .session_manager
+    let registered = sessions
         .finish_passkey_registration(
             &session,
             challenge_id,

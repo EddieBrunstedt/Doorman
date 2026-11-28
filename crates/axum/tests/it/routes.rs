@@ -104,7 +104,7 @@ async fn passkeys_are_added_listed_renamed_and_removed() {
     let app = TestApp::new();
     let (auth, mut authenticator) = app.signup("alice@example.com").await;
 
-    let added = app.register_passkey(&mut authenticator, &auth).await;
+    let added = app.register_passkey(&mut authenticator, &auth, None).await;
     assert_eq!(added.name.as_deref(), Some("backup device"));
 
     let list = app.get("/auth/passkey").session(&auth).send().await;
