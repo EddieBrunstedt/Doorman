@@ -5,9 +5,9 @@ use chrono::{DateTime, Duration, Utc};
 use doorman_core::encoding::hex;
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
-    AuthenticationPurpose, DpopProofId, EmailLink, EmailLinkPurpose, PasskeyChallengeId,
-    RegistrationPurpose, Session, SessionId, SessionTransport, StoredPasskeyAuthentication,
-    StoredPasskeyRegistration, UsedDpopProof, UserId,
+    AuthenticationPurpose, DpopProofId, EmailLink, EmailLinkPurpose, RegistrationPurpose, Session,
+    SessionId, SessionTransport, StoredPasskeyAuthentication, StoredPasskeyRegistration,
+    UsedDpopProof, UserId,
 };
 use redis::aio::MultiplexedConnection;
 
@@ -119,7 +119,7 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
     );
 
     let registration = StoredPasskeyRegistration {
-        id: PasskeyChallengeId::new(),
+        token_hash: hash_token("native-expiry-registration"),
         purpose: RegistrationPurpose::Signup,
         user_id: UserId::new(),
         state: b"registration-state".to_vec(),
@@ -136,7 +136,10 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
     assert_eq!(
         expire_time(
             &mut raw,
-            common::key(&namespace, &format!("pkreg:{}", registration.id.0))
+            common::key(
+                &namespace,
+                &format!("pkreg:{}", hex(&registration.token_hash.0))
+            )
         )
         .await,
         registration.expires_at.timestamp_millis(),
@@ -144,7 +147,7 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
     );
 
     let authentication = StoredPasskeyAuthentication {
-        id: PasskeyChallengeId::new(),
+        token_hash: hash_token("native-expiry-authentication"),
         purpose: AuthenticationPurpose::Login,
         state: b"authentication-state".to_vec(),
         created_at: now,
@@ -158,7 +161,10 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
     assert_eq!(
         expire_time(
             &mut raw,
-            common::key(&namespace, &format!("pkauth:{}", authentication.id.0))
+            common::key(
+                &namespace,
+                &format!("pkauth:{}", hex(&authentication.token_hash.0))
+            )
         )
         .await,
         authentication.expires_at.timestamp_millis(),

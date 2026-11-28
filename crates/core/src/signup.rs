@@ -14,7 +14,7 @@ use crate::passkey::{RegistrationOutcome, StartedRegistration};
 use crate::passkey_registration::PasskeyRegistrations;
 use crate::rate_limit::{Attempt, RateLimitEnforcer};
 use crate::session::{RequestTransport, SessionContext};
-use crate::storage::{PasskeyChallengeId, User};
+use crate::storage::User;
 use crate::user_records::{OwnerRefusal, UserRecords};
 
 #[derive(Debug, Clone)]
@@ -214,12 +214,12 @@ impl SignupManager {
     }
 
     #[tracing::instrument(
-        skip(self, response, name, context),
+        skip(self, challenge_id, response, name, context),
         fields(method = "signup", user_id = tracing::field::Empty),
     )]
     pub async fn finish_signup(
         &self,
-        challenge_id: PasskeyChallengeId,
+        challenge_id: &str,
         response: &RegisterPublicKeyCredential,
         name: Option<String>,
         transport: RequestTransport,

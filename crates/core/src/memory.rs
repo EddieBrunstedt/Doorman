@@ -8,10 +8,10 @@ use crate::clock::Clock;
 use crate::error::{StorageError, StorageResult};
 use crate::rate_limit::{RateLimitDecision, RateLimitKey, RateLimitPolicy, RateLimiter};
 use crate::storage::{
-    DpopProofId, DpopProofStore, EmailLink, EmailLinkStore, ExpiringStores, PasskeyChallengeId,
-    PasskeyChallengeStore, PasskeyStore, PasskeyUse, RecordStores, Session, SessionId,
-    SessionStore, Storage, StoredPasskey, StoredPasskeyAuthentication, StoredPasskeyRegistration,
-    TokenHash, UsedDpopProof, User, UserId, UserStatus, UserStore,
+    DpopProofId, DpopProofStore, EmailLink, EmailLinkStore, ExpiringStores, PasskeyChallengeStore,
+    PasskeyStore, PasskeyUse, RecordStores, Session, SessionId, SessionStore, Storage,
+    StoredPasskey, StoredPasskeyAuthentication, StoredPasskeyRegistration, TokenHash,
+    UsedDpopProof, User, UserId, UserStatus, UserStore,
 };
 use crate::sync;
 
@@ -475,8 +475,8 @@ pub struct InMemoryPasskeyChallengeStore {
 
 #[derive(Debug, Default)]
 struct PasskeyChallengeState {
-    registrations: HashMap<PasskeyChallengeId, StoredPasskeyRegistration>,
-    authentications: HashMap<PasskeyChallengeId, StoredPasskeyAuthentication>,
+    registrations: HashMap<TokenHash, StoredPasskeyRegistration>,
+    authentications: HashMap<TokenHash, StoredPasskeyAuthentication>,
 }
 
 impl InMemoryPasskeyChallengeStore {
@@ -502,20 +502,20 @@ impl InMemoryPasskeyChallengeStore {
 impl PasskeyChallengeStore for InMemoryPasskeyChallengeStore {
     async fn put_registration(&self, value: StoredPasskeyRegistration) -> StorageResult<()> {
         let mut state = self.lock();
-        if state.registrations.contains_key(&value.id) {
+        if state.registrations.contains_key(&value.token_hash) {
             return Err(StorageError::conflict(
                 "passkey registration challenge collision",
             ));
         }
-        state.registrations.insert(value.id, value);
+        state.registrations.insert(value.token_hash, value);
         Ok(())
     }
 
     async fn take_registration(
         &self,
-        id: PasskeyChallengeId,
+        hash: &TokenHash,
     ) -> StorageResult<Option<StoredPasskeyRegistration>> {
-        Ok(self.lock().registrations.remove(&id))
+        Ok(self.lock().registrations.remove(hash))
     }
 
     async fn delete_registrations_for_user(&self, user_id: UserId) -> StorageResult<u64> {
@@ -540,20 +540,20 @@ impl PasskeyChallengeStore for InMemoryPasskeyChallengeStore {
 
     async fn put_authentication(&self, value: StoredPasskeyAuthentication) -> StorageResult<()> {
         let mut state = self.lock();
-        if state.authentications.contains_key(&value.id) {
+        if state.authentications.contains_key(&value.token_hash) {
             return Err(StorageError::conflict(
                 "passkey authentication challenge collision",
             ));
         }
-        state.authentications.insert(value.id, value);
+        state.authentications.insert(value.token_hash, value);
         Ok(())
     }
 
     async fn take_authentication(
         &self,
-        id: PasskeyChallengeId,
+        hash: &TokenHash,
     ) -> StorageResult<Option<StoredPasskeyAuthentication>> {
-        Ok(self.lock().authentications.remove(&id))
+        Ok(self.lock().authentications.remove(hash))
     }
 
     async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
@@ -777,7 +777,7 @@ mod tests {
             storage
                 .expiring
                 .passkey_challenges
-                .take_registration(PasskeyChallengeId::new())
+                .take_registration(&TokenHash([9u8; 32]))
                 .await
                 .expect("passkey challenge store wired")
                 .is_none()

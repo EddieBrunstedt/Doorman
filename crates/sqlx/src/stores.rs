@@ -721,11 +721,11 @@ macro_rules! sqlx_stores {
                 value: $crate::stores::__reexport::StoredPasskeyRegistration,
             ) -> $crate::stores::__reexport::StorageResult<()> {
                 let sql = $ph(
-                    "INSERT INTO passkey_registrations (id, purpose, user_id, state, owner_email, created_at, expires_at, recovery_cool_down_until)
+                    "INSERT INTO passkey_registrations (token_hash, purpose, user_id, state, owner_email, created_at, expires_at, recovery_cool_down_until)
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 );
                 ::sqlx::query(::sqlx::AssertSqlSafe(sql))
-                    .bind($crate::common::uuid_to_bytes(value.id.0))
+                    .bind($crate::common::token_hash_bytes(&value.token_hash))
                     .bind($crate::common::registration_purpose_to_str(value.purpose))
                     .bind($crate::common::uuid_to_bytes(value.user_id.0))
                     .bind(&value.state)
@@ -741,7 +741,7 @@ macro_rules! sqlx_stores {
 
             async fn take_registration(
                 &self,
-                id: $crate::stores::__reexport::PasskeyChallengeId,
+                hash: &$crate::stores::__reexport::TokenHash,
             ) -> $crate::stores::__reexport::StorageResult<
                 Option<$crate::stores::__reexport::StoredPasskeyRegistration>,
             > {
@@ -750,9 +750,9 @@ macro_rules! sqlx_stores {
                     pool: self.pool,
                     ph: $ph,
                     table: "passkey_registrations",
-                    cols: "id, purpose, user_id, state, owner_email, created_at, expires_at, recovery_cool_down_until",
-                    filter: "id = ?",
-                    binds: [$crate::common::uuid_to_bytes(id.0)],
+                    cols: "token_hash, purpose, user_id, state, owner_email, created_at, expires_at, recovery_cool_down_until",
+                    filter: "token_hash = ?",
+                    binds: [$crate::common::token_hash_bytes(hash)],
                     map: row_to_registration,
                 }
             }
@@ -777,7 +777,7 @@ macro_rules! sqlx_stores {
                 Vec<$crate::stores::__reexport::StoredPasskeyRegistration>,
             > {
                 let sql = $ph(
-                    "SELECT id, purpose, user_id, state, owner_email, created_at, expires_at, recovery_cool_down_until
+                    "SELECT token_hash, purpose, user_id, state, owner_email, created_at, expires_at, recovery_cool_down_until
                      FROM passkey_registrations WHERE user_id = ?",
                 );
                 let rows = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
@@ -793,11 +793,11 @@ macro_rules! sqlx_stores {
                 value: $crate::stores::__reexport::StoredPasskeyAuthentication,
             ) -> $crate::stores::__reexport::StorageResult<()> {
                 let sql = $ph(
-                    "INSERT INTO passkey_authentications (id, purpose, state, created_at, expires_at)
+                    "INSERT INTO passkey_authentications (token_hash, purpose, state, created_at, expires_at)
                      VALUES (?, ?, ?, ?, ?)",
                 );
                 ::sqlx::query(::sqlx::AssertSqlSafe(sql))
-                    .bind($crate::common::uuid_to_bytes(value.id.0))
+                    .bind($crate::common::token_hash_bytes(&value.token_hash))
                     .bind($crate::common::authentication_purpose_to_str(value.purpose))
                     .bind(&value.state)
                     .bind($ts(value.created_at))
@@ -810,7 +810,7 @@ macro_rules! sqlx_stores {
 
             async fn take_authentication(
                 &self,
-                id: $crate::stores::__reexport::PasskeyChallengeId,
+                hash: &$crate::stores::__reexport::TokenHash,
             ) -> $crate::stores::__reexport::StorageResult<
                 Option<$crate::stores::__reexport::StoredPasskeyAuthentication>,
             > {
@@ -819,9 +819,9 @@ macro_rules! sqlx_stores {
                     pool: self.pool,
                     ph: $ph,
                     table: "passkey_authentications",
-                    cols: "id, purpose, state, created_at, expires_at",
-                    filter: "id = ?",
-                    binds: [$crate::common::uuid_to_bytes(id.0)],
+                    cols: "token_hash, purpose, state, created_at, expires_at",
+                    filter: "token_hash = ?",
+                    binds: [$crate::common::token_hash_bytes(hash)],
                     map: row_to_authentication,
                 }
             }
@@ -854,14 +854,12 @@ macro_rules! sqlx_stores {
             $crate::stores::__reexport::StoredPasskeyRegistration,
         > {
             use ::sqlx::Row as _;
-            let id_bytes: Vec<u8> = row.try_get("id").map_err($crate::common::storage_err)?;
+            let hash_bytes: Vec<u8> = row.try_get("token_hash").map_err($crate::common::storage_err)?;
             let purpose: String = row.try_get("purpose").map_err($crate::common::storage_err)?;
             let user_id_bytes: Vec<u8> = row.try_get("user_id").map_err($crate::common::storage_err)?;
             let state: Vec<u8> = row.try_get("state").map_err($crate::common::storage_err)?;
             Ok($crate::stores::__reexport::StoredPasskeyRegistration {
-                id: $crate::stores::__reexport::PasskeyChallengeId(
-                    $crate::common::uuid_from_row(id_bytes)?,
-                ),
+                token_hash: $crate::common::token_hash_from_bytes(&hash_bytes)?,
                 purpose: $crate::common::registration_purpose_from_str(&purpose)?,
                 user_id: $crate::stores::__reexport::UserId(
                     $crate::common::uuid_from_row(user_id_bytes)?,
@@ -882,13 +880,11 @@ macro_rules! sqlx_stores {
             $crate::stores::__reexport::StoredPasskeyAuthentication,
         > {
             use ::sqlx::Row as _;
-            let id_bytes: Vec<u8> = row.try_get("id").map_err($crate::common::storage_err)?;
+            let hash_bytes: Vec<u8> = row.try_get("token_hash").map_err($crate::common::storage_err)?;
             let purpose: String = row.try_get("purpose").map_err($crate::common::storage_err)?;
             let state: Vec<u8> = row.try_get("state").map_err($crate::common::storage_err)?;
             Ok($crate::stores::__reexport::StoredPasskeyAuthentication {
-                id: $crate::stores::__reexport::PasskeyChallengeId(
-                    $crate::common::uuid_from_row(id_bytes)?,
-                ),
+                token_hash: $crate::common::token_hash_from_bytes(&hash_bytes)?,
                 purpose: $crate::common::authentication_purpose_from_str(&purpose)?,
                 state,
                 created_at: row.try_get("created_at").map_err($crate::common::storage_err)?,
@@ -1065,9 +1061,9 @@ pub(crate) mod __reexport {
     pub use doorman_core::encoding::{user_status_from_parts, user_status_to_str};
     pub use doorman_core::error::{StorageError, StorageErrorKind, StorageResult};
     pub use doorman_core::storage::{
-        DpopProofStore, EmailLink, EmailLinkStore, ExpiringStores, PasskeyChallengeId,
-        PasskeyChallengeStore, PasskeyStore, PasskeyUse, RecordStores, Session, SessionId,
-        SessionStore, Storage, StoredPasskey, StoredPasskeyAuthentication,
-        StoredPasskeyRegistration, TokenHash, UsedDpopProof, User, UserId, UserStatus, UserStore,
+        DpopProofStore, EmailLink, EmailLinkStore, ExpiringStores, PasskeyChallengeStore,
+        PasskeyStore, PasskeyUse, RecordStores, Session, SessionId, SessionStore, Storage,
+        StoredPasskey, StoredPasskeyAuthentication, StoredPasskeyRegistration, TokenHash,
+        UsedDpopProof, User, UserId, UserStatus, UserStore,
     };
 }

@@ -53,7 +53,7 @@ CREATE TABLE passkeys (
 CREATE INDEX idx_passkeys_user_id ON passkeys(user_id);
 
 CREATE TABLE passkey_registrations (
-    id BYTEA PRIMARY KEY,
+    token_hash BYTEA PRIMARY KEY,
     purpose TEXT NOT NULL,
     user_id BYTEA NOT NULL,
     state BYTEA NOT NULL,
@@ -66,7 +66,7 @@ CREATE INDEX idx_passkey_registrations_user_id ON passkey_registrations(user_id)
 CREATE INDEX idx_passkey_registrations_expires_at ON passkey_registrations(expires_at);
 
 CREATE TABLE passkey_authentications (
-    id BYTEA PRIMARY KEY,
+    token_hash BYTEA PRIMARY KEY,
     purpose TEXT NOT NULL,
     state BYTEA NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,

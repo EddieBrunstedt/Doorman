@@ -1,10 +1,16 @@
 use chrono::Duration;
+use doorman_core::session::hash_token;
 use doorman_core::storage::{
-    AuthenticationPurpose, ExpiringStores, PasskeyChallengeId, RegistrationPurpose,
-    StoredPasskeyAuthentication, StoredPasskeyRegistration, UserId,
+    AuthenticationPurpose, ExpiringStores, RegistrationPurpose, StoredPasskeyAuthentication,
+    StoredPasskeyRegistration, TokenHash, UserId,
 };
+use uuid::Uuid;
 
 use crate::fixtures::{RACERS, REVOKE_ROUNDS, days, present};
+
+fn random_hash() -> TokenHash {
+    hash_token(&Uuid::new_v4().to_string())
+}
 
 pub(crate) async fn passkey_registration_round_trip(stores: &ExpiringStores) {
     let now = present();
@@ -17,13 +23,13 @@ pub(crate) async fn passkey_registration_round_trip(stores: &ExpiringStores) {
         RegistrationPurpose::Recovery,
         RegistrationPurpose::AddPasskey,
     ] {
-        let challenge_id = PasskeyChallengeId::new();
+        let token_hash = random_hash();
         let owner_email =
             (purpose != RegistrationPurpose::AddPasskey).then(|| "owner@example.com".to_string());
         stores
             .passkey_challenges
             .put_registration(StoredPasskeyRegistration {
-                id: challenge_id,
+                token_hash,
                 purpose,
                 user_id,
                 state: state_blob.clone(),
@@ -37,11 +43,11 @@ pub(crate) async fn passkey_registration_round_trip(stores: &ExpiringStores) {
 
         let taken = stores
             .passkey_challenges
-            .take_registration(challenge_id)
+            .take_registration(&token_hash)
             .await
             .expect("take registration")
             .expect("registration present");
-        assert_eq!(taken.id, challenge_id);
+        assert_eq!(taken.token_hash, token_hash);
         assert_eq!(taken.purpose, purpose, "purpose round-trips verbatim");
         assert_eq!(taken.user_id, user_id);
         assert_eq!(taken.created_at, now);
@@ -58,7 +64,7 @@ pub(crate) async fn passkey_registration_round_trip(stores: &ExpiringStores) {
         assert!(
             stores
                 .passkey_challenges
-                .take_registration(challenge_id)
+                .take_registration(&token_hash)
                 .await
                 .expect("second take")
                 .is_none(),
@@ -73,12 +79,12 @@ pub(crate) async fn passkey_registration_delete_for_user(stores: &ExpiringStores
     let bystander = UserId::new();
 
     let put = |user_id: UserId| {
-        let challenge_id = PasskeyChallengeId::new();
+        let token_hash = random_hash();
         async move {
             stores
                 .passkey_challenges
                 .put_registration(StoredPasskeyRegistration {
-                    id: challenge_id,
+                    token_hash,
                     purpose: RegistrationPurpose::AddPasskey,
                     user_id,
                     state: b"opaque-state".to_vec(),
@@ -89,7 +95,7 @@ pub(crate) async fn passkey_registration_delete_for_user(stores: &ExpiringStores
                 })
                 .await
                 .expect("put registration");
-            challenge_id
+            token_hash
         }
     };
 
@@ -151,7 +157,7 @@ pub(crate) async fn passkey_registration_delete_for_user(stores: &ExpiringStores
     assert!(
         stores
             .passkey_challenges
-            .take_registration(bystander_challenge)
+            .take_registration(&bystander_challenge)
             .await
             .expect("take bystander")
             .is_some(),
@@ -171,7 +177,7 @@ pub(crate) async fn passkey_registration_delete_races_creation(stores: &Expiring
     let user_id = UserId::new();
 
     let registration = || StoredPasskeyRegistration {
-        id: PasskeyChallengeId::new(),
+        token_hash: random_hash(),
         purpose: RegistrationPurpose::AddPasskey,
         user_id,
         state: b"opaque-state".to_vec(),
@@ -190,7 +196,7 @@ pub(crate) async fn passkey_registration_delete_races_creation(stores: &Expiring
         })
     };
 
-    let mut put_ids = Vec::new();
+    let mut put_hashes = Vec::new();
     for _ in 0..REVOKE_ROUNDS {
         let batch: Vec<StoredPasskeyRegistration> = (0..RACERS).map(|_| registration()).collect();
         let (before, after) = batch.split_at(RACERS / 2);
@@ -206,7 +212,7 @@ pub(crate) async fn passkey_registration_delete_races_creation(stores: &Expiring
         for task in tasks {
             task.await.expect("race task");
         }
-        put_ids.extend(batch.iter().map(|r| r.id));
+        put_hashes.extend(batch.iter().map(|r| r.token_hash));
     }
 
     let listed = stores
@@ -224,11 +230,11 @@ pub(crate) async fn passkey_registration_delete_races_creation(stores: &Expiring
         removed, listed as u64,
         "the second delete removes every listed survivor",
     );
-    for id in put_ids {
+    for hash in put_hashes {
         assert!(
             stores
                 .passkey_challenges
-                .take_registration(id)
+                .take_registration(&hash)
                 .await
                 .expect("take after second delete")
                 .is_none(),
@@ -240,12 +246,12 @@ pub(crate) async fn passkey_registration_delete_races_creation(stores: &Expiring
 pub(crate) async fn passkey_authentication_single_use(stores: &ExpiringStores) {
     let now = present();
     for purpose in [AuthenticationPurpose::Login, AuthenticationPurpose::Reauth] {
-        let challenge_id = PasskeyChallengeId::new();
+        let token_hash = random_hash();
         let state_blob = b"opaque-serialised-authentication-state".to_vec();
         stores
             .passkey_challenges
             .put_authentication(StoredPasskeyAuthentication {
-                id: challenge_id,
+                token_hash,
                 purpose,
                 state: state_blob.clone(),
                 created_at: now,
@@ -256,11 +262,11 @@ pub(crate) async fn passkey_authentication_single_use(stores: &ExpiringStores) {
 
         let taken = stores
             .passkey_challenges
-            .take_authentication(challenge_id)
+            .take_authentication(&token_hash)
             .await
             .expect("take authentication")
             .expect("authentication present");
-        assert_eq!(taken.id, challenge_id);
+        assert_eq!(taken.token_hash, token_hash);
         assert_eq!(taken.purpose, purpose, "purpose round-trips verbatim");
         assert_eq!(taken.created_at, now);
         assert_eq!(taken.expires_at, now + Duration::minutes(5));
@@ -271,7 +277,7 @@ pub(crate) async fn passkey_authentication_single_use(stores: &ExpiringStores) {
         assert!(
             stores
                 .passkey_challenges
-                .take_authentication(challenge_id)
+                .take_authentication(&token_hash)
                 .await
                 .expect("second take")
                 .is_none(),
@@ -285,10 +291,10 @@ pub(crate) async fn passkey_challenge_purge_expired(stores: &ExpiringStores) {
     let user_id = UserId::new();
 
     let challenges = &stores.passkey_challenges;
-    let expired_registration = PasskeyChallengeId::new();
+    let expired_registration = random_hash();
     challenges
         .put_registration(StoredPasskeyRegistration {
-            id: expired_registration,
+            token_hash: expired_registration,
             purpose: RegistrationPurpose::AddPasskey,
             user_id,
             state: b"expired-registration".to_vec(),
@@ -299,10 +305,10 @@ pub(crate) async fn passkey_challenge_purge_expired(stores: &ExpiringStores) {
         })
         .await
         .expect("put expired registration");
-    let expired_authentication = PasskeyChallengeId::new();
+    let expired_authentication = random_hash();
     challenges
         .put_authentication(StoredPasskeyAuthentication {
-            id: expired_authentication,
+            token_hash: expired_authentication,
             purpose: AuthenticationPurpose::Login,
             state: b"expired-authentication".to_vec(),
             created_at: days(-2),
@@ -310,10 +316,10 @@ pub(crate) async fn passkey_challenge_purge_expired(stores: &ExpiringStores) {
         })
         .await
         .expect("put expired authentication");
-    let live_registration = PasskeyChallengeId::new();
+    let live_registration = random_hash();
     challenges
         .put_registration(StoredPasskeyRegistration {
-            id: live_registration,
+            token_hash: live_registration,
             purpose: RegistrationPurpose::AddPasskey,
             user_id,
             state: b"live-registration".to_vec(),
@@ -329,7 +335,7 @@ pub(crate) async fn passkey_challenge_purge_expired(stores: &ExpiringStores) {
     assert!(purged >= 2, "both expired challenges were purged");
     assert!(
         challenges
-            .take_registration(expired_registration)
+            .take_registration(&expired_registration)
             .await
             .expect("take expired registration")
             .is_none(),
@@ -337,7 +343,7 @@ pub(crate) async fn passkey_challenge_purge_expired(stores: &ExpiringStores) {
     );
     assert!(
         challenges
-            .take_authentication(expired_authentication)
+            .take_authentication(&expired_authentication)
             .await
             .expect("take expired authentication")
             .is_none(),
@@ -345,7 +351,7 @@ pub(crate) async fn passkey_challenge_purge_expired(stores: &ExpiringStores) {
     );
     assert!(
         challenges
-            .take_registration(live_registration)
+            .take_registration(&live_registration)
             .await
             .expect("take live registration")
             .is_some(),

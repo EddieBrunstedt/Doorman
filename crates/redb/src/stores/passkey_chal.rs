@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::storage::{
-    PasskeyChallengeId, PasskeyChallengeStore, StoredPasskeyAuthentication,
-    StoredPasskeyRegistration, UserId,
+    PasskeyChallengeStore, StoredPasskeyAuthentication, StoredPasskeyRegistration, TokenHash,
+    UserId,
 };
 
 use crate::db::{self, RedbHandle};
@@ -13,7 +13,7 @@ impl Expiring for StoredPasskeyRegistration {
     const FAMILY: Family = db::PASSKEY_REGISTRATIONS;
 
     fn key(&self) -> String {
-        self.id.to_string()
+        db::token_hash_hex(&self.token_hash)
     }
 
     fn deadline(&self) -> DateTime<Utc> {
@@ -29,7 +29,7 @@ impl Expiring for StoredPasskeyAuthentication {
     const FAMILY: Family = db::PASSKEY_AUTHENTICATIONS;
 
     fn key(&self) -> String {
-        self.id.to_string()
+        db::token_hash_hex(&self.token_hash)
     }
 
     fn deadline(&self) -> DateTime<Utc> {
@@ -65,10 +65,11 @@ impl PasskeyChallengeStore for RedbPasskeyChallengeStore {
 
     async fn take_registration(
         &self,
-        id: PasskeyChallengeId,
+        hash: &TokenHash,
     ) -> StorageResult<Option<StoredPasskeyRegistration>> {
+        let key = db::token_hash_hex(hash);
         self.handle
-            .write(move |wtxn| Writer::open(wtxn)?.take(&id.to_string()))
+            .write(move |wtxn| Writer::open(wtxn)?.take(&key))
             .await
     }
 
@@ -105,10 +106,11 @@ impl PasskeyChallengeStore for RedbPasskeyChallengeStore {
 
     async fn take_authentication(
         &self,
-        id: PasskeyChallengeId,
+        hash: &TokenHash,
     ) -> StorageResult<Option<StoredPasskeyAuthentication>> {
+        let key = db::token_hash_hex(hash);
         self.handle
-            .write(move |wtxn| Writer::open(wtxn)?.take(&id.to_string()))
+            .write(move |wtxn| Writer::open(wtxn)?.take(&key))
             .await
     }
 

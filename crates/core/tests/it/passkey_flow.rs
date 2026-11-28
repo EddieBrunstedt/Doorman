@@ -6,7 +6,7 @@ use doorman_core::clock::Clock;
 use doorman_core::destructive::DestructiveAction;
 use doorman_core::error::Error;
 use doorman_core::passkey::{MAX_PASSKEY_NAME_LEN, PasskeyConfig};
-use doorman_core::session::{RequestTransport, SessionContext};
+use doorman_core::session::{RequestTransport, SessionContext, hash_token};
 use doorman_core::storage::{
     PasskeyChallengeStore, PasskeyStore, PasskeyUse, UserStatus, UserStore,
 };
@@ -36,7 +36,7 @@ async fn register_then_discoverable_authenticate_round_trip() {
         .session_manager
         .finish_passkey_registration(
             &session,
-            challenge_id,
+            &challenge_id,
             &response,
             Some("Alice's Mac".into()),
             request_context(),
@@ -49,7 +49,7 @@ async fn register_then_discoverable_authenticate_round_trip() {
     assert_eq!(passkey_count(&h, user.id).await, 1);
     let err = h
         .session_manager
-        .finish_passkey_registration(&session, challenge_id, &response, None, request_context())
+        .finish_passkey_registration(&session, &challenge_id, &response, None, request_context())
         .await
         .expect_err("challenge redeemed: the ceremony cannot be replayed");
     assert!(matches!(err, Error::InvalidPasskeyChallenge));
@@ -70,7 +70,7 @@ async fn register_then_discoverable_authenticate_round_trip() {
     let issued = h
         .passkey
         .finish_authentication(
-            auth_challenge,
+            &auth_challenge,
             &assertion,
             RequestTransport::Cookie,
             SessionContext::new("1.2.3.4".parse().expect("ip"), Some("ua")),
@@ -151,7 +151,7 @@ async fn registration_stores_each_reported_transport_once() {
 
     let passkey = h
         .session_manager
-        .finish_passkey_registration(&session, challenge_id, &response, None, request_context())
+        .finish_passkey_registration(&session, &challenge_id, &response, None, request_context())
         .await
         .expect("finish_registration");
     assert_eq!(passkey.transports, ["hybrid", "internal"]);
@@ -176,7 +176,7 @@ async fn discoverable_authentication_identifies_two_users_from_response() {
     let bob_issued = h
         .passkey
         .finish_authentication(
-            bob_challenge,
+            &bob_challenge,
             &bob_assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -195,7 +195,7 @@ async fn discoverable_authentication_identifies_two_users_from_response() {
     let alice_issued = h
         .passkey
         .finish_authentication(
-            alice_challenge,
+            &alice_challenge,
             &alice_assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -223,7 +223,7 @@ async fn authentication_without_user_handle_is_rejected() {
     let err = h
         .passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -298,13 +298,13 @@ async fn finish_registration_rejects_unknown_challenge() {
         .expect("start");
     let response = wa.do_registration(ccr);
     h.session_manager
-        .finish_passkey_registration(&session, challenge_id, &response, None, request_context())
+        .finish_passkey_registration(&session, &challenge_id, &response, None, request_context())
         .await
         .expect("first finish ok");
 
     let err = h
         .session_manager
-        .finish_passkey_registration(&session, challenge_id, &response, None, request_context())
+        .finish_passkey_registration(&session, &challenge_id, &response, None, request_context())
         .await
         .expect_err("replayed challenge");
     assert!(matches!(err, Error::InvalidPasskeyChallenge));
@@ -326,7 +326,7 @@ async fn an_added_passkey_finishes_only_in_the_session_that_started_it() {
 
     let err = h
         .session_manager
-        .finish_passkey_registration(&other, challenge_id, &response, None, request_context())
+        .finish_passkey_registration(&other, &challenge_id, &response, None, request_context())
         .await
         .expect_err("another session of the same user");
     assert!(
@@ -360,7 +360,7 @@ async fn finish_registration_rejects_expired_challenge() {
 
     let err = h
         .session_manager
-        .finish_passkey_registration(&session, challenge_id, &response, None, request_context())
+        .finish_passkey_registration(&session, &challenge_id, &response, None, request_context())
         .await
         .expect_err("expired");
     assert!(matches!(err, Error::InvalidPasskeyChallenge));
@@ -388,7 +388,7 @@ async fn finish_registration_rejects_malformed_challenge() {
     let response = wa.do_registration(ccr);
     let mut stored = h
         .challenges
-        .take_registration(challenge_id)
+        .take_registration(&hash_token(&challenge_id))
         .await
         .expect("take challenge")
         .expect("challenge present");
@@ -400,7 +400,7 @@ async fn finish_registration_rejects_malformed_challenge() {
 
     let err = h
         .session_manager
-        .finish_passkey_registration(&session, challenge_id, &response, None, request_context())
+        .finish_passkey_registration(&session, &challenge_id, &response, None, request_context())
         .await
         .expect_err("malformed");
     assert!(matches!(err, Error::InvalidPasskeyChallenge));
@@ -433,7 +433,7 @@ async fn finish_registration_against_deleted_user_writes_no_orphan_passkey() {
 
     let err = h
         .session_manager
-        .finish_passkey_registration(&session, challenge_id, &response, None, request_context())
+        .finish_passkey_registration(&session, &challenge_id, &response, None, request_context())
         .await
         .expect_err("finishing against a deleted user must be rejected");
     assert!(
@@ -477,7 +477,7 @@ async fn finish_authentication_rejects_unknown_passkey() {
     let err = h
         .passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -506,7 +506,7 @@ async fn finish_authentication_rejects_mismatched_user_handle() {
     let err = h
         .passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -556,7 +556,7 @@ async fn finish_authentication_rejects_tampered_signature() {
     let err = h
         .passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -609,7 +609,7 @@ async fn finish_registration_rejects_tampered_attestation() {
 
     let err = h
         .session_manager
-        .finish_passkey_registration(&session, challenge_id, &response, None, request_context())
+        .finish_passkey_registration(&session, &challenge_id, &response, None, request_context())
         .await
         .expect_err("tampered attestation must be rejected");
     assert!(matches!(err, Error::Webauthn(_)));
@@ -659,7 +659,7 @@ async fn finish_authentication_rejects_counter_regression_and_audits_it() {
     let err = h
         .passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -715,7 +715,7 @@ async fn finish_authentication_refuses_disabled_user() {
     let err = h
         .passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -758,7 +758,7 @@ async fn finish_authentication_refuses_disabled_user() {
     let err = h
         .passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -789,7 +789,7 @@ async fn finish_authentication_audits_unknown_passkey_failure() {
     let err = h
         .passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -826,7 +826,7 @@ async fn finish_authentication_audits_expired_challenge_failure() {
     let err = h
         .passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -861,7 +861,7 @@ async fn finish_authentication_audits_unknown_challenge_failure() {
     let assertion = wa.do_authentication(rcr, &passkey.credential_id);
     h.passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -877,7 +877,7 @@ async fn finish_authentication_audits_unknown_challenge_failure() {
         .expect("start auth 2");
     let assertion2 = wa.do_authentication(rcr2, &passkey.credential_id);
     h.challenges
-        .take_authentication(auth_id2)
+        .take_authentication(&hash_token(&auth_id2))
         .await
         .expect("take challenge")
         .expect("challenge present");
@@ -885,7 +885,7 @@ async fn finish_authentication_audits_unknown_challenge_failure() {
     let err = h
         .passkey
         .finish_authentication(
-            auth_id2,
+            &auth_id2,
             &assertion2,
             RequestTransport::Cookie,
             request_context(),
@@ -924,7 +924,7 @@ async fn finish_authentication_rejects_a_reauth_challenge() {
     let err = h
         .passkey
         .finish_authentication(
-            reauth_id,
+            &reauth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -986,7 +986,7 @@ async fn finish_authentication_rejects_expired_challenge() {
     let err = h
         .passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -1244,7 +1244,7 @@ async fn a_refused_passkey_name_leaves_the_registration_challenge_usable() {
     let finish = |name: &str| {
         h.session_manager.finish_passkey_registration(
             &session,
-            challenge_id,
+            &challenge_id,
             &response,
             Some(name.to_owned()),
             request_context(),
@@ -1399,7 +1399,7 @@ async fn start_registration_from_ordinary_session_carries_no_cool_down() {
     let response = wa.do_registration(ccr);
     let passkey = h
         .session_manager
-        .finish_passkey_registration(&session, challenge_id, &response, None, request_context())
+        .finish_passkey_registration(&session, &challenge_id, &response, None, request_context())
         .await
         .expect("finish_registration");
 
@@ -1477,7 +1477,7 @@ async fn registration_is_rejected_once_passkey_cap_is_reached() {
         .session_manager
         .finish_passkey_registration(
             &session,
-            challenge_id,
+            &challenge_id,
             &response,
             Some("second".into()),
             request_context(),
@@ -1529,7 +1529,7 @@ async fn start_registration_is_rejected_once_pending_challenge_cap_is_reached() 
 
     let response = authenticator().do_registration(first_options);
     h.session_manager
-        .finish_passkey_registration(&session, first_id, &response, None, request_context())
+        .finish_passkey_registration(&session, &first_id, &response, None, request_context())
         .await
         .expect("finish the first ceremony");
     h.session_manager
@@ -1583,7 +1583,7 @@ async fn successful_login_records_login_and_latency_metrics() {
     let assertion = wa.do_authentication(rcr, &passkey.credential_id);
     h.passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -1631,7 +1631,7 @@ async fn failed_login_records_auth_failure_and_latency_metrics() {
 
     h.passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -1674,7 +1674,7 @@ async fn login_and_email_change_report_the_users_passkey_count() {
     let login = h
         .passkey
         .finish_authentication(
-            challenge_id,
+            &challenge_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),

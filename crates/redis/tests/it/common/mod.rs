@@ -1,8 +1,8 @@
 use chrono::{DateTime, Duration, Utc};
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
-    EmailLink, EmailLinkPurpose, ExpiringStores, PasskeyChallengeId, RegistrationPurpose, Session,
-    SessionId, SessionTransport, StoredPasskeyRegistration, UserId,
+    EmailLink, EmailLinkPurpose, ExpiringStores, RegistrationPurpose, Session, SessionId,
+    SessionTransport, StoredPasskeyRegistration, UserId,
 };
 use doorman_redis::{ConnectError, Namespace, RedisStorage};
 use redis::aio::MultiplexedConnection;
@@ -127,7 +127,7 @@ pub fn session(user_id: UserId, token: &str, expires_at: DateTime<Utc>) -> Sessi
 
 pub fn registration(user_id: UserId, expires_at: DateTime<Utc>) -> StoredPasskeyRegistration {
     StoredPasskeyRegistration {
-        id: PasskeyChallengeId::new(),
+        token_hash: hash_token(&Uuid::new_v4().to_string()),
         purpose: RegistrationPurpose::Signup,
         user_id,
         state: b"registration-state".to_vec(),

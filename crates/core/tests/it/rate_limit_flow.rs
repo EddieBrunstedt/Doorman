@@ -12,7 +12,6 @@ use doorman_core::rate_limit::{
     RateLimits,
 };
 use doorman_core::session::RequestTransport;
-use doorman_core::storage::PasskeyChallengeId;
 use doorman_test_support::{CLIENT_IP, request_context};
 use webauthn_rs_proto::PublicKeyCredential;
 
@@ -88,7 +87,7 @@ enum Step {
 enum Prepared {
     LoginStart,
     LoginFinish {
-        challenge_id: PasskeyChallengeId,
+        challenge_id: String,
         assertion: Box<PublicKeyCredential>,
     },
     SignupRequest,
@@ -109,7 +108,7 @@ impl Prepared {
             } => h
                 .passkey
                 .finish_authentication(
-                    challenge_id,
+                    &challenge_id,
                     &assertion,
                     RequestTransport::Cookie,
                     request_context(),

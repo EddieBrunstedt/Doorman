@@ -1,3 +1,4 @@
+use std::fmt;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Instant;
@@ -24,9 +25,7 @@ use crate::relying_party::RelyingParty;
 use crate::security_notice::{SecurityNotice, SecurityNotices};
 use crate::session::{IssuedSession, RequestTransport, SessionContext};
 use crate::session_records::LiveSession;
-use crate::storage::{
-    PasskeyChallengeId, PasskeyStore, PasskeySummary, StoredPasskey, User, UserId,
-};
+use crate::storage::{PasskeyStore, PasskeySummary, StoredPasskey, User, UserId};
 use crate::user_records::{OwnerRefusal, UserRecords};
 
 pub const MAX_PASSKEY_NAME_LEN: usize = 255;
@@ -87,10 +86,18 @@ pub struct AuthenticationOutcome {
     pub session: IssuedSession,
 }
 
-#[derive(Debug)]
 pub struct StartedRegistration {
-    pub challenge_id: PasskeyChallengeId,
+    pub challenge_id: String,
     pub options: CreationChallengeResponse,
+}
+
+impl fmt::Debug for StartedRegistration {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StartedRegistration")
+            .field("challenge_id", &"<redacted>")
+            .field("options", &self.options)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -146,7 +153,7 @@ impl PasskeyManager {
     pub(crate) async fn start_registration(
         &self,
         cleared: Cleared,
-    ) -> Result<(PasskeyChallengeId, CreationChallengeResponse)> {
+    ) -> Result<(String, CreationChallengeResponse)> {
         let started = self
             .registrations
             .start(RegistrationSource::Session(cleared.session()))
@@ -156,13 +163,13 @@ impl PasskeyManager {
     }
 
     #[tracing::instrument(
-        skip(self, session, response, name),
+        skip(self, session, challenge_id, response, name),
         fields(method = "passkey", user_id = tracing::field::Empty),
     )]
     pub(crate) async fn finish_registration(
         &self,
         session: &LiveSession,
-        challenge_id: PasskeyChallengeId,
+        challenge_id: &str,
         response: &RegisterPublicKeyCredential,
         name: Option<String>,
     ) -> Result<PasskeySummary> {
@@ -190,7 +197,7 @@ impl PasskeyManager {
     pub async fn start_authentication(
         &self,
         context: SessionContext,
-    ) -> Result<(PasskeyChallengeId, RequestChallengeResponse)> {
+    ) -> Result<(String, RequestChallengeResponse)> {
         self.rate_limits
             .enforce(&context, Attempt::LoginStart)
             .await?;
@@ -201,12 +208,12 @@ impl PasskeyManager {
     }
 
     #[tracing::instrument(
-        skip(self, response, context),
+        skip(self, challenge_id, response, context),
         fields(method = "passkey", user_id = tracing::field::Empty),
     )]
     pub async fn finish_authentication(
         &self,
-        challenge_id: PasskeyChallengeId,
+        challenge_id: &str,
         response: &PublicKeyCredential,
         transport: RequestTransport,
         context: SessionContext,
@@ -423,5 +430,28 @@ mod tests {
             check_credential_id(&[0; MAX_CREDENTIAL_ID_LEN + 1]),
             Err(Error::Webauthn(_))
         ));
+    }
+
+    #[test]
+    fn started_registration_debug_redacts_challenge_id() {
+        let origin = url::Url::parse("https://example.com").expect("valid url");
+        let webauthn = webauthn_rs::prelude::WebauthnBuilder::new("example.com", &origin)
+            .expect("valid relying party")
+            .build()
+            .expect("webauthn builds");
+        let (options, _) = webauthn
+            .start_passkey_registration(Uuid::new_v4(), "user", "user", None)
+            .expect("registration starts");
+        let started = StartedRegistration {
+            challenge_id: "super-secret-challenge-token".to_owned(),
+            options,
+        };
+
+        let rendered = format!("{started:?}");
+        assert!(
+            !rendered.contains("super-secret-challenge-token"),
+            "Debug output leaked the challenge token: {rendered}"
+        );
+        assert!(rendered.contains("<redacted>"));
     }
 }

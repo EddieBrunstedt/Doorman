@@ -2,8 +2,8 @@ use doorman_core::email::MAX_EMAIL_ADDRESS_LEN;
 use doorman_core::passkey::{MAX_CREDENTIAL_ID_LEN, MAX_PASSKEY_NAME_LEN};
 use doorman_core::session::{SessionContext, hash_token};
 use doorman_core::storage::{
-    EmailLink, EmailLinkPurpose, ExpiringStores, PasskeyChallengeId, RecordStores,
-    RegistrationPurpose, Session, SessionId, SessionTransport, StoredPasskeyRegistration, UserId,
+    EmailLink, EmailLinkPurpose, ExpiringStores, RecordStores, RegistrationPurpose, Session,
+    SessionId, SessionTransport, StoredPasskeyRegistration, UserId,
 };
 
 use crate::fixtures::{days, passkey, present, user};
@@ -128,12 +128,12 @@ pub(crate) async fn expiring_hold_values_at_core_limits(stores: &ExpiringStores)
             Some(email_change),
         );
 
-        let challenge_id = PasskeyChallengeId::new();
+        let token_hash = hash_token(&format!("registration-at-limits-{i}"));
         let owner_email = Some(longest_email("registration-owner", filler));
         stores
             .passkey_challenges
             .put_registration(StoredPasskeyRegistration {
-                id: challenge_id,
+                token_hash,
                 purpose: RegistrationPurpose::Recovery,
                 user_id,
                 state: b"opaque-registration-state".to_vec(),
@@ -146,7 +146,7 @@ pub(crate) async fn expiring_hold_values_at_core_limits(stores: &ExpiringStores)
             .expect("put the longest registration");
         let taken = stores
             .passkey_challenges
-            .take_registration(challenge_id)
+            .take_registration(&token_hash)
             .await
             .expect("take registration")
             .expect("registration present");

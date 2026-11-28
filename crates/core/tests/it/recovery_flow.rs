@@ -175,7 +175,7 @@ async fn recovery_started_before_an_email_change_cannot_finish() {
     let err = h
         .recovery
         .finish_recovery(
-            started.challenge_id,
+            &started.challenge_id,
             &attestation,
             None,
             RequestTransport::Cookie,
@@ -220,7 +220,7 @@ async fn finish_sends_only_the_recovery_completed_notice() {
     let mail_before_finish = h.email.sent().len();
     h.recovery
         .finish_recovery(
-            started.challenge_id,
+            &started.challenge_id,
             &authenticator().do_registration(started.options),
             Some("backup device".into()),
             RequestTransport::Cookie,
@@ -269,7 +269,7 @@ async fn notice_send_failure_does_not_undo_successful_finish() {
 
     h.recovery
         .finish_recovery(
-            started.challenge_id,
+            &started.challenge_id,
             &authenticator().do_registration(started.options),
             Some("failing notices device".into()),
             RequestTransport::Cookie,
@@ -454,7 +454,7 @@ async fn recovery_cool_down_runs_from_the_later_of_redeem_and_finish() {
         let outcome = h
             .recovery
             .finish_recovery(
-                started.challenge_id,
+                &started.challenge_id,
                 &attestation,
                 Some("backup device".into()),
                 RequestTransport::Cookie,
@@ -511,7 +511,7 @@ async fn recovery_created_passkey_login_inherits_active_cool_down() {
     let outcome = h
         .recovery
         .finish_recovery(
-            started.challenge_id,
+            &started.challenge_id,
             &attestation,
             Some("recovery device".into()),
             RequestTransport::Cookie,
@@ -529,7 +529,7 @@ async fn recovery_created_passkey_login_inherits_active_cool_down() {
     let issued = h
         .passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -574,7 +574,7 @@ async fn pre_existing_passkey_login_stays_outside_recovery_cool_down() {
     let outcome = h
         .recovery
         .finish_recovery(
-            started.challenge_id,
+            &started.challenge_id,
             &attestation,
             Some("recovery device".into()),
             RequestTransport::Cookie,
@@ -593,7 +593,7 @@ async fn pre_existing_passkey_login_stays_outside_recovery_cool_down() {
     let issued = h
         .passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -632,7 +632,7 @@ async fn recovery_created_passkey_login_after_cool_down_carries_no_cool_down() {
     let outcome = h
         .recovery
         .finish_recovery(
-            started.challenge_id,
+            &started.challenge_id,
             &attestation,
             Some("recovery device".into()),
             RequestTransport::Cookie,
@@ -655,7 +655,7 @@ async fn recovery_created_passkey_login_after_cool_down_carries_no_cool_down() {
     let issued = h
         .passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -689,7 +689,7 @@ async fn passkey_registered_during_cool_down_inherits_its_deadline() {
     let response = wa.do_registration(ccr);
     let passkey = h
         .session_manager
-        .finish_passkey_registration(&resolved, challenge_id, &response, None, request_context())
+        .finish_passkey_registration(&resolved, &challenge_id, &response, None, request_context())
         .await
         .expect("finish_registration");
 
@@ -708,7 +708,7 @@ async fn passkey_registered_during_cool_down_inherits_its_deadline() {
     let issued = h
         .passkey
         .finish_authentication(
-            auth_id,
+            &auth_id,
             &assertion,
             RequestTransport::Cookie,
             request_context(),
@@ -749,7 +749,7 @@ async fn passkey_registered_after_cool_down_carries_no_cool_down() {
     let response = wa.do_registration(ccr);
     let passkey = h
         .session_manager
-        .finish_passkey_registration(&resolved, challenge_id, &response, None, request_context())
+        .finish_passkey_registration(&resolved, &challenge_id, &response, None, request_context())
         .await
         .expect("finish_registration");
 
@@ -781,7 +781,7 @@ async fn drive_recovery_finish(
     let attestation = wa.do_registration(started.options);
     h.recovery
         .finish_recovery(
-            started.challenge_id,
+            &started.challenge_id,
             &attestation,
             Some("recovery device".into()),
             RequestTransport::Cookie,
@@ -894,7 +894,7 @@ async fn recovery_succeeds_when_at_passkey_cap() {
     let outcome = h
         .recovery
         .finish_recovery(
-            started.challenge_id,
+            &started.challenge_id,
             &attestation,
             Some("recovery device".into()),
             RequestTransport::Cookie,
@@ -954,7 +954,7 @@ async fn ordinary_registration_still_rejected_at_cap() {
         .session_manager
         .finish_passkey_registration(
             &session,
-            challenge_id,
+            &challenge_id,
             &response,
             Some("third device".into()),
             request_context(),

@@ -3,9 +3,9 @@ use std::future::Future;
 use doorman_core::error::StorageErrorKind;
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
-    AuthenticationPurpose, EmailLink, EmailLinkPurpose, ExpiringStores, PasskeyChallengeId,
-    RegistrationPurpose, Session, SessionId, SessionTransport, StoredPasskeyAuthentication,
-    StoredPasskeyRegistration, UserId,
+    AuthenticationPurpose, EmailLink, EmailLinkPurpose, ExpiringStores, RegistrationPurpose,
+    Session, SessionId, SessionTransport, StoredPasskeyAuthentication, StoredPasskeyRegistration,
+    UserId,
 };
 
 use crate::fixtures::{RACERS, assert_refused, days, link, present};
@@ -50,11 +50,11 @@ pub(crate) async fn single_use_under_concurrency(stores: &ExpiringStores) {
     .await;
     assert_eq!(redeemed, 1, "exactly one caller redeems the token");
 
-    let registration = PasskeyChallengeId::new();
+    let registration = hash_token("race-registration");
     stores
         .passkey_challenges
         .put_registration(StoredPasskeyRegistration {
-            id: registration,
+            token_hash: registration,
             purpose: RegistrationPurpose::AddPasskey,
             user_id,
             state: b"race-registration".to_vec(),
@@ -69,7 +69,7 @@ pub(crate) async fn single_use_under_concurrency(stores: &ExpiringStores) {
         let challenges = stores.passkey_challenges.clone();
         async move {
             challenges
-                .take_registration(registration)
+                .take_registration(&registration)
                 .await
                 .expect("take registration")
                 .is_some()
@@ -78,11 +78,11 @@ pub(crate) async fn single_use_under_concurrency(stores: &ExpiringStores) {
     .await;
     assert_eq!(taken, 1, "exactly one caller takes the registration");
 
-    let authentication = PasskeyChallengeId::new();
+    let authentication = hash_token("race-authentication");
     stores
         .passkey_challenges
         .put_authentication(StoredPasskeyAuthentication {
-            id: authentication,
+            token_hash: authentication,
             purpose: AuthenticationPurpose::Login,
             state: b"race-authentication".to_vec(),
             created_at: now,
@@ -94,7 +94,7 @@ pub(crate) async fn single_use_under_concurrency(stores: &ExpiringStores) {
         let challenges = stores.passkey_challenges.clone();
         async move {
             challenges
-                .take_authentication(authentication)
+                .take_authentication(&authentication)
                 .await
                 .expect("take authentication")
                 .is_some()
@@ -195,8 +195,8 @@ pub(crate) async fn owner_indexes_track_removals(stores: &ExpiringStores) {
     );
 
     let challenges = &stores.passkey_challenges;
-    let registration = |expires_at| StoredPasskeyRegistration {
-        id: PasskeyChallengeId::new(),
+    let registration = |raw: &str, expires_at| StoredPasskeyRegistration {
+        token_hash: hash_token(raw),
         purpose: RegistrationPurpose::AddPasskey,
         user_id,
         state: b"index-registration".to_vec(),
@@ -205,9 +205,9 @@ pub(crate) async fn owner_indexes_track_removals(stores: &ExpiringStores) {
         expires_at,
         recovery_cool_down_until: None,
     };
-    let taken = registration(days(365));
-    let expired = registration(days(-1));
-    let remaining = registration(days(365));
+    let taken = registration("index-taken-registration", days(365));
+    let expired = registration("index-expired-registration", days(-1));
+    let remaining = registration("index-remaining-registration", days(365));
     for r in [&taken, &expired, &remaining] {
         challenges
             .put_registration(r.clone())
@@ -224,7 +224,7 @@ pub(crate) async fn owner_indexes_track_removals(stores: &ExpiringStores) {
     assert_eq!(count().await, 3, "all three registrations are listed");
     assert!(
         challenges
-            .take_registration(taken.id)
+            .take_registration(&taken.token_hash)
             .await
             .expect("take registration")
             .is_some(),
@@ -286,7 +286,7 @@ pub(crate) async fn absent_lookups_return_none(stores: &ExpiringStores) {
     assert!(
         stores
             .passkey_challenges
-            .take_registration(PasskeyChallengeId::new())
+            .take_registration(&hash_token("no-such-registration"))
             .await
             .expect("absent take registration")
             .is_none(),
@@ -295,7 +295,7 @@ pub(crate) async fn absent_lookups_return_none(stores: &ExpiringStores) {
     assert!(
         stores
             .passkey_challenges
-            .take_authentication(PasskeyChallengeId::new())
+            .take_authentication(&hash_token("no-such-authentication"))
             .await
             .expect("absent take authentication")
             .is_none(),
@@ -419,7 +419,7 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
 
     let challenges = &stores.passkey_challenges;
     let registration = StoredPasskeyRegistration {
-        id: PasskeyChallengeId::new(),
+        token_hash: hash_token("duplicate-registration"),
         purpose: RegistrationPurpose::AddPasskey,
         user_id: owner,
         state: b"duplicate-registration".to_vec(),
@@ -441,7 +441,7 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
             })
             .await,
         StorageErrorKind::Conflict,
-        "duplicate registration id",
+        "duplicate registration token hash",
     );
     assert!(
         challenges
@@ -452,7 +452,7 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
         "a refused registration leaves nothing for its user",
     );
     let taken = challenges
-        .take_registration(registration.id)
+        .take_registration(&registration.token_hash)
         .await
         .expect("take registration")
         .expect("registration present");
@@ -463,7 +463,7 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
     assert_eq!(taken.state, registration.state);
 
     let authentication = StoredPasskeyAuthentication {
-        id: PasskeyChallengeId::new(),
+        token_hash: hash_token("duplicate-authentication"),
         purpose: AuthenticationPurpose::Login,
         state: b"duplicate-authentication".to_vec(),
         created_at: now,
@@ -482,10 +482,10 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
             })
             .await,
         StorageErrorKind::Conflict,
-        "duplicate authentication id",
+        "duplicate authentication token hash",
     );
     let taken = challenges
-        .take_authentication(authentication.id)
+        .take_authentication(&authentication.token_hash)
         .await
         .expect("take authentication")
         .expect("authentication present");

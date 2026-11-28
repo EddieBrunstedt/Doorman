@@ -20,9 +20,7 @@ use crate::passkey::PasskeyManager;
 use crate::reauth::{Gated, ReauthGate, ReauthProof};
 use crate::recovery_cool_down::RecoveryCoolDown;
 use crate::session_records::SessionRecords;
-use crate::storage::{
-    PasskeyChallengeId, PasskeySummary, Session, SessionSummary, TokenHash, User,
-};
+use crate::storage::{PasskeySummary, Session, SessionSummary, TokenHash, User};
 pub use crate::token::hash_token;
 use crate::user_records::UserRecords;
 
@@ -323,7 +321,7 @@ impl SessionManager {
         session: &ResolvedSession,
         proof: Option<ReauthProof>,
         context: SessionContext,
-    ) -> Result<(PasskeyChallengeId, CreationChallengeResponse)> {
+    ) -> Result<(String, CreationChallengeResponse)> {
         let cleared = self
             .gate
             .clear(Gated::AddPasskey, session, proof.as_ref(), context)
@@ -334,7 +332,7 @@ impl SessionManager {
     pub async fn finish_passkey_registration(
         &self,
         session: &ResolvedSession,
-        challenge_id: PasskeyChallengeId,
+        challenge_id: &str,
         response: &RegisterPublicKeyCredential,
         name: Option<String>,
         context: SessionContext,
@@ -366,7 +364,7 @@ impl SessionManager {
         &self,
         session: &ResolvedSession,
         context: SessionContext,
-    ) -> Result<(PasskeyChallengeId, RequestChallengeResponse)> {
+    ) -> Result<(String, RequestChallengeResponse)> {
         self.gate.start(session, context).await
     }
 

@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::storage::{
-    EmailLink, PasskeyChallengeId, Session, SessionId, StoredPasskey, StoredPasskeyAuthentication,
+    EmailLink, Session, SessionId, StoredPasskey, StoredPasskeyAuthentication,
     StoredPasskeyRegistration, TokenHash, UsedDpopProof, User, UserId,
 };
 use mongodb::bson::spec::BinarySubtype;
@@ -150,10 +150,6 @@ pub(crate) fn token_hash_bson(hash: &TokenHash) -> Binary {
 
 pub(crate) fn passkey_id(credential_id: &[u8]) -> String {
     hex(credential_id)
-}
-
-pub(crate) fn challenge_id_str(id: PasskeyChallengeId) -> String {
-    id.0.to_string()
 }
 
 pub(crate) fn user_to_doc(user: &User) -> Document {
@@ -318,7 +314,7 @@ pub(crate) fn passkey_from_doc(doc: &Document) -> StorageResult<StoredPasskey> {
 pub(crate) fn pkreg_to_doc(value: &StoredPasskeyRegistration) -> Document {
     let state_bin = to_binary(value.state.clone());
     let mut doc = doc! {
-        "_id": challenge_id_str(value.id),
+        "_id": token_hash_bson(&value.token_hash),
         "purpose": registration_purpose_to_str(value.purpose),
         "user_id": value.user_id.0.to_string(),
         "state": state_bin,
@@ -336,7 +332,7 @@ pub(crate) fn pkreg_to_doc(value: &StoredPasskeyRegistration) -> Document {
 
 pub(crate) fn pkreg_from_doc(doc: &Document) -> StorageResult<StoredPasskeyRegistration> {
     Ok(StoredPasskeyRegistration {
-        id: PasskeyChallengeId(get_uuid(doc, "_id")?),
+        token_hash: get_token_hash(doc, "_id")?,
         purpose: registration_purpose_from_str(&get_str(doc, "purpose")?)?,
         user_id: UserId(get_uuid(doc, "user_id")?),
         state: get_bytes(doc, "state")?,
@@ -350,7 +346,7 @@ pub(crate) fn pkreg_from_doc(doc: &Document) -> StorageResult<StoredPasskeyRegis
 pub(crate) fn pkauth_to_doc(value: &StoredPasskeyAuthentication) -> Document {
     let state_bin = to_binary(value.state.clone());
     doc! {
-        "_id": challenge_id_str(value.id),
+        "_id": token_hash_bson(&value.token_hash),
         "purpose": authentication_purpose_to_str(value.purpose),
         "state": state_bin,
         "created_at": to_bson_dt(value.created_at),
@@ -360,7 +356,7 @@ pub(crate) fn pkauth_to_doc(value: &StoredPasskeyAuthentication) -> Document {
 
 pub(crate) fn pkauth_from_doc(doc: &Document) -> StorageResult<StoredPasskeyAuthentication> {
     Ok(StoredPasskeyAuthentication {
-        id: PasskeyChallengeId(get_uuid(doc, "_id")?),
+        token_hash: get_token_hash(doc, "_id")?,
         purpose: authentication_purpose_from_str(&get_str(doc, "purpose")?)?,
         state: get_bytes(doc, "state")?,
         created_at: get_dt(doc, "created_at")?,

@@ -1,13 +1,15 @@
 use std::num::NonZeroU32;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use doorman_core::audit::{AuditEventKind, RedemptionFailureReason, SecretKind};
 use doorman_core::clock::Clock;
+use doorman_core::encoding::hex;
 use doorman_core::error::Error;
 use doorman_core::passkey::{PasskeyConfig, RegistrationOutcome, StartedRegistration};
 use doorman_core::session::{RequestTransport, ResolvedSession};
 use doorman_core::storage::{
-    PasskeyChallengeId, PasskeyChallengeStore, PasskeyStore, SessionTransport, User, UserStatus,
-    UserStore,
+    PasskeyChallengeStore, PasskeyStore, SessionTransport, User, UserStatus, UserStore,
 };
 use doorman_test_support::request_context;
 use webauthn_rs::prelude::{CreationChallengeResponse, RegisterPublicKeyCredential};
@@ -88,7 +90,7 @@ impl Link {
             Link::Signup => {
                 h.signup
                     .finish_signup(
-                        started.challenge_id,
+                        &started.challenge_id,
                         &response,
                         name,
                         RequestTransport::Cookie,
@@ -99,7 +101,7 @@ impl Link {
             Link::Recovery => {
                 h.recovery
                     .finish_recovery(
-                        started.challenge_id,
+                        &started.challenge_id,
                         &response,
                         name,
                         RequestTransport::Cookie,
@@ -206,7 +208,7 @@ async fn redeeming_an_email_link_replaces_unfinished_registrations_rather_than_h
             .session_manager
             .finish_passkey_registration(
                 &session,
-                stale_id,
+                &stale_id,
                 &authenticator().do_registration(stale_options),
                 None,
                 request_context(),
@@ -242,7 +244,7 @@ async fn finishing_an_email_link_registration_drops_registrations_started_since_
             .session_manager
             .finish_passkey_registration(
                 &session,
-                meanwhile_id,
+                &meanwhile_id,
                 &authenticator().do_registration(meanwhile_options),
                 None,
                 request_context(),
@@ -350,12 +352,7 @@ enum Finish {
 async fn start(
     h: &Harness,
     started: Started,
-) -> (
-    User,
-    ResolvedSession,
-    PasskeyChallengeId,
-    CreationChallengeResponse,
-) {
+) -> (User, ResolvedSession, String, CreationChallengeResponse) {
     let link = match started {
         Started::Signup => Link::Signup,
         Started::Recovery => Link::Recovery,
@@ -380,7 +377,7 @@ async fn finish(
     h: &Harness,
     finish: Finish,
     session: &ResolvedSession,
-    challenge_id: PasskeyChallengeId,
+    challenge_id: &str,
     response: &RegisterPublicKeyCredential,
 ) -> Result<(), Error> {
     let context = request_context;
@@ -543,7 +540,7 @@ async fn a_passkey_registered_while_its_owner_is_locked_out_does_not_survive() {
                 held,
                 lock_out,
                 user.id,
-                finish(&h, started.finish(), &session, challenge_id, &response),
+                finish(&h, started.finish(), &session, &challenge_id, &response),
             )
             .await;
 
@@ -603,7 +600,7 @@ async fn assert_refused_as_wrong_purpose(started: Started, finished_as: Finish) 
     let audited_before = h.audit.events().len();
 
     let response = authenticator().do_registration(options);
-    let err = finish(&h, finished_as, &session, challenge_id, &response)
+    let err = finish(&h, finished_as, &session, &challenge_id, &response)
         .await
         .expect_err("a registration challenge started for another purpose is refused");
 
@@ -672,12 +669,85 @@ async fn wrong_purpose_finish_burns_the_challenge() {
     let h = Harness::fresh();
     let (_, session, challenge_id, options) = start(&h, Started::AddPasskey).await;
     let response = authenticator().do_registration(options);
-    finish(&h, Finish::Signup, &session, challenge_id, &response)
+    finish(&h, Finish::Signup, &session, &challenge_id, &response)
         .await
         .expect_err("a registration challenge started for another purpose is refused");
 
-    let err = finish(&h, Finish::AddPasskey, &session, challenge_id, &response)
+    let err = finish(&h, Finish::AddPasskey, &session, &challenge_id, &response)
         .await
         .expect_err("a burnt challenge is refused");
     assert!(matches!(err, Error::InvalidPasskeyChallenge), "got {err:?}");
+}
+
+#[tokio::test]
+async fn a_pending_email_link_registration_cannot_be_finished_from_what_the_store_holds() {
+    for link in LINKS {
+        let h = Harness::fresh();
+        let (user, token) = link.issue(&h).await;
+        let started = link.redeem(&h, &token).await.expect("redeem");
+
+        // Someone who can only read the expiring store takes the row and builds registration
+        // options from it: its user, its challenge, and every encoding of its stored key.
+        let row = h
+            .challenges
+            .list_registrations_for_user(user.id)
+            .await
+            .expect("read the store")
+            .remove(0);
+        let state: serde_json::Value = serde_json::from_slice(&row.state).expect("stored state");
+        let user_handle = URL_SAFE_NO_PAD.encode(row.user_id.0.as_bytes());
+        let options: CreationChallengeResponse = serde_json::from_value(serde_json::json!({
+            "publicKey": {
+                "rp": { "name": "x", "id": "localhost" },
+                "user": { "id": user_handle, "name": "x", "displayName": "x" },
+                "challenge": state["state"]["rs"]["challenge"],
+                "pubKeyCredParams": [{ "type": "public-key", "alg": -7 }],
+                "authenticatorSelection": {
+                    "residentKey": "required",
+                    "requireResidentKey": true,
+                    "userVerification": "required",
+                },
+            }
+        }))
+        .expect("options built from the stored row");
+        let attestation = authenticator().do_registration(options);
+
+        for guessed in [
+            hex(&row.token_hash.0),
+            URL_SAFE_NO_PAD.encode(row.token_hash.0),
+        ] {
+            let err = match link {
+                Link::Signup => h
+                    .signup
+                    .finish_signup(
+                        &guessed,
+                        &attestation,
+                        None,
+                        RequestTransport::Cookie,
+                        request_context(),
+                    )
+                    .await
+                    .expect_err("a stored hash cannot finish signup"),
+                Link::Recovery => h
+                    .recovery
+                    .finish_recovery(
+                        &guessed,
+                        &attestation,
+                        None,
+                        RequestTransport::Cookie,
+                        request_context(),
+                    )
+                    .await
+                    .expect_err("a stored hash cannot finish recovery"),
+            };
+            assert!(
+                matches!(err, Error::InvalidPasskeyChallenge),
+                "{link:?}: got {err:?}",
+            );
+        }
+
+        // The user's own ceremony is untouched and still finishes.
+        let outcome = link.finish(&h, started).await.expect("user finishes");
+        assert_eq!(outcome.user.id, user.id, "{link:?}");
+    }
 }

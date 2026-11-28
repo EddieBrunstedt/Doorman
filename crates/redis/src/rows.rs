@@ -6,8 +6,8 @@ use doorman_core::encoding::{
 };
 use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::storage::{
-    DpopProofId, EmailLink, JwkThumbprint, PasskeyChallengeId, Session, SessionId,
-    StoredPasskeyAuthentication, StoredPasskeyRegistration, TokenHash, UsedDpopProof, UserId,
+    DpopProofId, EmailLink, JwkThumbprint, Session, SessionId, StoredPasskeyAuthentication,
+    StoredPasskeyRegistration, TokenHash, UsedDpopProof, UserId,
 };
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -173,7 +173,7 @@ impl Stored for EmailLink {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct PasskeyRegistrationRow {
-    id: Uuid,
+    token_hash: Hex<[u8; 32]>,
     purpose: String,
     user_id: Uuid,
     state: Hex<Vec<u8>>,
@@ -188,7 +188,7 @@ impl Stored for StoredPasskeyRegistration {
 
     fn to_row(&self) -> PasskeyRegistrationRow {
         let StoredPasskeyRegistration {
-            id,
+            token_hash,
             purpose,
             user_id,
             state,
@@ -198,7 +198,7 @@ impl Stored for StoredPasskeyRegistration {
             recovery_cool_down_until,
         } = self;
         PasskeyRegistrationRow {
-            id: id.0,
+            token_hash: Hex(token_hash.0),
             purpose: registration_purpose_to_str(*purpose).to_owned(),
             user_id: user_id.0,
             state: Hex(state.clone()),
@@ -211,7 +211,7 @@ impl Stored for StoredPasskeyRegistration {
 
     fn from_row(row: PasskeyRegistrationRow) -> StorageResult<Self> {
         Ok(StoredPasskeyRegistration {
-            id: PasskeyChallengeId(row.id),
+            token_hash: TokenHash(row.token_hash.0),
             purpose: registration_purpose_from_str(&row.purpose)?,
             user_id: UserId(row.user_id),
             state: row.state.0,
@@ -225,7 +225,7 @@ impl Stored for StoredPasskeyRegistration {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct PasskeyAuthenticationRow {
-    id: Uuid,
+    token_hash: Hex<[u8; 32]>,
     purpose: String,
     state: Hex<Vec<u8>>,
     created_at: DateTime<Utc>,
@@ -237,14 +237,14 @@ impl Stored for StoredPasskeyAuthentication {
 
     fn to_row(&self) -> PasskeyAuthenticationRow {
         let StoredPasskeyAuthentication {
-            id,
+            token_hash,
             purpose,
             state,
             created_at,
             expires_at,
         } = self;
         PasskeyAuthenticationRow {
-            id: id.0,
+            token_hash: Hex(token_hash.0),
             purpose: authentication_purpose_to_str(*purpose).to_owned(),
             state: Hex(state.clone()),
             created_at: *created_at,
@@ -254,7 +254,7 @@ impl Stored for StoredPasskeyAuthentication {
 
     fn from_row(row: PasskeyAuthenticationRow) -> StorageResult<Self> {
         Ok(StoredPasskeyAuthentication {
-            id: PasskeyChallengeId(row.id),
+            token_hash: TokenHash(row.token_hash.0),
             purpose: authentication_purpose_from_str(&row.purpose)?,
             state: row.state.0,
             created_at: row.created_at,
@@ -328,7 +328,6 @@ mod tests {
     }
 
     const USER_ID: &str = "0b9d4a6e-2f7c-4a43-9d1e-5c6b7a8f9e01";
-    const CHALLENGE_ID: &str = "6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f";
     const SESSION_ID: &str = "3a4b5c6d-7e8f-4a1b-9c2d-3e4f5a6b7c8d";
     const CREATED: &str = "2030-05-06T07:08:09.123456789Z";
     const USED: &str = "2030-05-06T08:00:00Z";
@@ -414,7 +413,7 @@ mod tests {
         );
         assert_format(
             json!({
-                "id": CHALLENGE_ID,
+                "token_hash": "34".repeat(32),
                 "purpose": "add_passkey",
                 "user_id": USER_ID,
                 "state": "00017eff",
@@ -424,7 +423,7 @@ mod tests {
                 "recovery_cool_down_until": USED,
             }),
             StoredPasskeyRegistration {
-                id: PasskeyChallengeId(uuid(CHALLENGE_ID)),
+                token_hash: TokenHash([0x34; 32]),
                 purpose: RegistrationPurpose::AddPasskey,
                 user_id: UserId(uuid(USER_ID)),
                 state: vec![0x00, 0x01, 0x7e, 0xff],
@@ -436,14 +435,14 @@ mod tests {
         );
         assert_format(
             json!({
-                "id": CHALLENGE_ID,
+                "token_hash": "56".repeat(32),
                 "purpose": "reauth",
                 "state": "deadbeef",
                 "created_at": CREATED,
                 "expires_at": EXPIRES,
             }),
             StoredPasskeyAuthentication {
-                id: PasskeyChallengeId(uuid(CHALLENGE_ID)),
+                token_hash: TokenHash([0x56; 32]),
                 purpose: AuthenticationPurpose::Reauth,
                 state: vec![0xde, 0xad, 0xbe, 0xef],
                 created_at: at(CREATED),

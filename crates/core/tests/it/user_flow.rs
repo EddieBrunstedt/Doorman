@@ -2,6 +2,7 @@ use doorman_core::Error;
 use doorman_core::audit::{AuditEventKind, RedemptionFailureReason, SecretKind};
 use doorman_core::clock::Clock;
 use doorman_core::destructive::DestructiveAction;
+use doorman_core::session::hash_token;
 use doorman_core::storage::{PasskeyChallengeStore, UserStatus, UserStore};
 use doorman_test_support::request_context;
 
@@ -519,7 +520,7 @@ async fn delete_user_cascades_all_stores() {
 
     assert!(
         h.challenges
-            .take_registration(challenge_id)
+            .take_registration(&hash_token(&challenge_id))
             .await
             .expect("take registration")
             .is_none(),
@@ -547,7 +548,7 @@ async fn registration_challenge_outliving_its_user_is_refused() {
         .session_manager
         .finish_passkey_registration(
             &session,
-            challenge_id,
+            &challenge_id,
             &attestation,
             None,
             request_context(),

@@ -55,9 +55,9 @@ mod tests {
     use super::*;
     use crate::memory::InMemoryStorage;
     use crate::storage::{
-        AuthenticationPurpose, DpopProofId, EmailLink, EmailLinkPurpose, PasskeyChallengeId,
-        RegistrationPurpose, Session, SessionId, SessionStore, SessionTransport,
-        StoredPasskeyAuthentication, StoredPasskeyRegistration, TokenHash, UsedDpopProof, UserId,
+        AuthenticationPurpose, DpopProofId, EmailLink, EmailLinkPurpose, RegistrationPurpose,
+        Session, SessionId, SessionStore, SessionTransport, StoredPasskeyAuthentication,
+        StoredPasskeyRegistration, TokenHash, UsedDpopProof, UserId,
     };
 
     struct UnavailableSessionStore;
@@ -164,8 +164,8 @@ mod tests {
             .await
             .expect("live token");
 
-        let mk_reg = |expires_at: DateTime<Utc>| StoredPasskeyRegistration {
-            id: PasskeyChallengeId::new(),
+        let mk_reg = |tag: u8, expires_at: DateTime<Utc>| StoredPasskeyRegistration {
+            token_hash: TokenHash([tag; 32]),
             purpose: RegistrationPurpose::AddPasskey,
             user_id,
             state: vec![1, 2, 3],
@@ -176,17 +176,17 @@ mod tests {
         };
         stores
             .passkey_challenges
-            .put_registration(mk_reg(expired))
+            .put_registration(mk_reg(7, expired))
             .await
             .expect("expired registration");
         stores
             .passkey_challenges
-            .put_registration(mk_reg(live))
+            .put_registration(mk_reg(8, live))
             .await
             .expect("live registration");
 
         let expired_auth = StoredPasskeyAuthentication {
-            id: PasskeyChallengeId::new(),
+            token_hash: TokenHash([9; 32]),
             purpose: AuthenticationPurpose::Login,
             state: vec![4, 5, 6],
             created_at: now - chrono::Duration::hours(2),

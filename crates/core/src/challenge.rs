@@ -23,10 +23,10 @@ use crate::redeem::Redeemer;
 use crate::session::{ResolvedSession, SessionContext};
 use crate::session_records::LiveSession;
 use crate::storage::{
-    AuthenticationPurpose, PasskeyChallengeId, PasskeyChallengeStore, PasskeyStore,
-    RegistrationPurpose, SessionId, StoredPasskey, StoredPasskeyAuthentication,
-    StoredPasskeyRegistration, User, UserId,
+    AuthenticationPurpose, PasskeyChallengeStore, PasskeyStore, RegistrationPurpose, SessionId,
+    StoredPasskey, StoredPasskeyAuthentication, StoredPasskeyRegistration, TokenHash, User, UserId,
 };
+use crate::token::{generate_token, hash_token};
 use crate::user_records::{OwnerRefusal, UserRecords};
 
 pub(crate) struct RedeemedRegistration {
@@ -96,28 +96,31 @@ impl PasskeyChallenges {
     async fn put_authentication<S: AuthenticationChallengeState>(
         &self,
         state: &S,
-    ) -> Result<PasskeyChallengeId> {
+    ) -> Result<String> {
         let now = self.clock.now();
-        let id = PasskeyChallengeId::new();
+        let (token, token_hash) = generate_token()?;
         self.challenges
             .put_authentication(StoredPasskeyAuthentication {
-                id,
+                token_hash,
                 purpose: S::PURPOSE,
                 state: encode_state(state)?,
                 created_at: now,
                 expires_at: self.lifetime.ends(now),
             })
             .await?;
-        Ok(id)
+        Ok(token)
     }
 
     async fn take_authentication<S: AuthenticationChallengeState>(
         &self,
-        id: PasskeyChallengeId,
+        challenge_id: &str,
         owner: Option<UserId>,
         actor: &Actor,
     ) -> Result<S> {
-        let taken = self.challenges.take_authentication(id).await?;
+        let taken = self
+            .challenges
+            .take_authentication(&hash_token(challenge_id))
+            .await?;
         self.redeemer
             .check(
                 taken,
@@ -136,8 +139,7 @@ impl PasskeyChallenges {
         session_id: Option<SessionId>,
         owner_email: Option<String>,
         cool_down: RecoveryCoolDown,
-    ) -> Result<std::result::Result<(PasskeyChallengeId, CreationChallengeResponse), OwnerRefusal>>
-    {
+    ) -> Result<std::result::Result<(String, CreationChallengeResponse), OwnerRefusal>> {
         let user_id = user.id;
         if let Some(max) = self.max_pending_registrations {
             let now = self.clock.now();
@@ -178,10 +180,10 @@ impl PasskeyChallenges {
         let state = RegistrationChallengeState { session_id, state };
 
         let now = self.clock.now();
-        let id = PasskeyChallengeId::new();
+        let (token, token_hash) = generate_token()?;
         self.challenges
             .put_registration(StoredPasskeyRegistration {
-                id,
+                token_hash,
                 purpose,
                 user_id,
                 state: encode_state(&state)?,
@@ -193,15 +195,14 @@ impl PasskeyChallenges {
             .await?;
         let confirmed = self
             .records
-            .confirm_written(user_id, self.discard_registration(id))
+            .confirm_written(user_id, self.discard_registration(&token_hash))
             .await?;
-        Ok(confirmed.map(|_| (id, ccr)))
+        Ok(confirmed.map(|_| (token, ccr)))
     }
 
-    async fn discard_registration(&self, id: PasskeyChallengeId) {
-        if let Err(error) = self.challenges.take_registration(id).await {
+    async fn discard_registration(&self, token_hash: &TokenHash) {
+        if let Err(error) = self.challenges.take_registration(token_hash).await {
             tracing::warn!(
-                challenge_id = %id,
                 %error,
                 "refused passkey registration left behind; its challenge was never handed out",
             );
@@ -210,12 +211,15 @@ impl PasskeyChallenges {
 
     pub(crate) async fn redeem_registration(
         &self,
-        id: PasskeyChallengeId,
+        challenge_id: &str,
         purpose: RegistrationPurpose,
         session_id: Option<SessionId>,
         actor: &Actor,
     ) -> Result<RedeemedRegistration> {
-        let taken = self.challenges.take_registration(id).await?;
+        let taken = self
+            .challenges
+            .take_registration(&hash_token(challenge_id))
+            .await?;
         let (user, (started_by, state, cool_down)) = self
             .redeemer
             .check_owned(
@@ -276,9 +280,7 @@ impl PasskeyChallenges {
         Ok(())
     }
 
-    pub(crate) async fn issue_login(
-        &self,
-    ) -> Result<(PasskeyChallengeId, RequestChallengeResponse)> {
+    pub(crate) async fn issue_login(&self) -> Result<(String, RequestChallengeResponse)> {
         let (rcr, state) = self
             .webauthn
             .start_discoverable_authentication()
@@ -289,11 +291,12 @@ impl PasskeyChallenges {
 
     pub(crate) async fn redeem_login(
         &self,
-        id: PasskeyChallengeId,
+        challenge_id: &str,
         context: &SessionContext,
     ) -> Result<PendingAssertion> {
         let actor = Actor::from(context);
-        let state: DiscoverableAuthentication = self.take_authentication(id, None, &actor).await?;
+        let state: DiscoverableAuthentication =
+            self.take_authentication(challenge_id, None, &actor).await?;
         Ok(PendingAssertion::Login(state))
     }
 }
@@ -326,7 +329,7 @@ impl PasskeyChallenges {
     pub(crate) async fn issue_reauth(
         &self,
         session: &ResolvedSession,
-    ) -> Result<(PasskeyChallengeId, RequestChallengeResponse)> {
+    ) -> Result<(String, RequestChallengeResponse)> {
         let stored = self
             .passkeys_that_can_reauthenticate(session.user_id)
             .await?;
@@ -349,13 +352,14 @@ impl PasskeyChallenges {
 
     pub(crate) async fn redeem_reauth(
         &self,
-        id: PasskeyChallengeId,
+        challenge_id: &str,
         session: &LiveSession,
     ) -> Result<PendingAssertion> {
         let user_id = session.user_id;
         let actor = session.actor();
-        let ReauthChallengeState { session_id, state } =
-            self.take_authentication(id, Some(user_id), &actor).await?;
+        let ReauthChallengeState { session_id, state } = self
+            .take_authentication(challenge_id, Some(user_id), &actor)
+            .await?;
         if session_id != session.id {
             return Err(self
                 .redeemer

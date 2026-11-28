@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::fmt;
 
 use webauthn_rs::prelude::{PublicKeyCredential, RequestChallengeResponse};
 
@@ -11,7 +12,6 @@ use crate::passkey::PasskeyConfig;
 use crate::recovery_cool_down::RecoveryCoolDown;
 use crate::session::{ResolvedSession, SessionContext};
 use crate::session_records::{LiveSession, SessionRecords};
-use crate::storage::PasskeyChallengeId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ReauthAction {
@@ -49,10 +49,19 @@ impl ReauthPolicy {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ReauthProof {
-    pub challenge_id: PasskeyChallengeId,
+    pub challenge_id: String,
     pub assertion: PublicKeyCredential,
+}
+
+impl fmt::Debug for ReauthProof {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReauthProof")
+            .field("challenge_id", &"<redacted>")
+            .field("assertion", &self.assertion)
+            .finish()
+    }
 }
 
 // What a session asks the gate to clear.
@@ -103,7 +112,7 @@ impl ReauthGate {
         &self,
         session: &ResolvedSession,
         context: SessionContext,
-    ) -> Result<(PasskeyChallengeId, RequestChallengeResponse)> {
+    ) -> Result<(String, RequestChallengeResponse)> {
         let session = self.records.reread(session, context).await?;
         let (id, rcr) = self.challenges.issue_reauth(&session).await?;
         tracing::info!(outcome = "started", "reauth started");
@@ -147,7 +156,7 @@ impl ReauthGate {
         let user_id = session.user_id;
         let pending = self
             .challenges
-            .redeem_reauth(proof.challenge_id, session)
+            .redeem_reauth(&proof.challenge_id, session)
             .await?;
         if let Err(refusal) = self.assertions.verify(pending, &proof.assertion).await? {
             self.audit

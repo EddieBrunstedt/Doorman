@@ -14,7 +14,6 @@ use crate::passkey_registration::PasskeyRegistrations;
 use crate::rate_limit::{Attempt, RateLimitEnforcer};
 use crate::security_notice::{SecurityNotice, SecurityNotices};
 use crate::session::{RequestTransport, SessionContext};
-use crate::storage::PasskeyChallengeId;
 use crate::user_records::{OwnerRefusal, UserRecords};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -187,12 +186,12 @@ impl RecoveryManager {
     }
 
     #[tracing::instrument(
-        skip(self, response, name, context),
+        skip(self, challenge_id, response, name, context),
         fields(method = "recovery", user_id = tracing::field::Empty),
     )]
     pub async fn finish_recovery(
         &self,
-        challenge_id: PasskeyChallengeId,
+        challenge_id: &str,
         response: &RegisterPublicKeyCredential,
         name: Option<String>,
         transport: RequestTransport,

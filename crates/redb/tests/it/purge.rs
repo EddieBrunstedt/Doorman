@@ -3,8 +3,8 @@ use doorman_core::purge::PurgeSummary;
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
     AuthenticationPurpose, DpopProofId, EmailLink, EmailLinkPurpose, ExpiringStores,
-    PasskeyChallengeId, RegistrationPurpose, Session, SessionId, SessionTransport,
-    StoredPasskeyAuthentication, StoredPasskeyRegistration, UsedDpopProof, UserId,
+    RegistrationPurpose, Session, SessionId, SessionTransport, StoredPasskeyAuthentication,
+    StoredPasskeyRegistration, UsedDpopProof, UserId,
 };
 use doorman_redb::RedbStorage;
 use redb::{
@@ -62,7 +62,7 @@ async fn seed(stores: &ExpiringStores, tag: &str, expires_at: DateTime<Utc>) -> 
     stores
         .passkey_challenges
         .put_registration(StoredPasskeyRegistration {
-            id: PasskeyChallengeId::new(),
+            token_hash: hash_token(&format!("{tag}-registration")),
             purpose: RegistrationPurpose::AddPasskey,
             user_id: UserId::new(),
             state: vec![1, 2, 3],
@@ -76,7 +76,7 @@ async fn seed(stores: &ExpiringStores, tag: &str, expires_at: DateTime<Utc>) -> 
     stores
         .passkey_challenges
         .put_authentication(StoredPasskeyAuthentication {
-            id: PasskeyChallengeId::new(),
+            token_hash: hash_token(&format!("{tag}-authentication")),
             purpose: AuthenticationPurpose::Login,
             state: vec![4, 5, 6],
             created_at,

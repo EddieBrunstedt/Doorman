@@ -15,7 +15,7 @@ use crate::dto::{
 };
 use crate::error::ErrorResponse;
 use crate::extractors::{AuthSession, RequestContext};
-use crate::routes::{RequestedTransport, auth_success, no_content, parse_challenge_id, perform};
+use crate::routes::{RequestedTransport, auth_success, no_content, perform};
 use crate::state::AuthState;
 
 pub(crate) fn routes() -> Router<AuthState> {
@@ -36,15 +36,14 @@ async fn register_start(
 ) -> Result<Json<PasskeyChallenge<CreationChallengeResponse>>, ErrorResponse> {
     let proof = body
         .and_then(|Json(b)| b.reauthentication)
-        .map(ReauthProof::try_from)
-        .transpose()?;
-    let (id, options) = state
+        .map(ReauthProof::from);
+    let (challenge_id, options) = state
         .core
         .sessions
         .start_passkey_registration(&auth.session, proof, context)
         .await?;
     Ok(Json(PasskeyChallenge {
-        challenge_id: id.0.to_string(),
+        challenge_id,
         options,
     }))
 }
@@ -55,13 +54,12 @@ async fn register_finish(
     RequestContext(context): RequestContext,
     Json(body): Json<PasskeyRegisterFinishRequest>,
 ) -> Result<Json<PasskeyDto>, ErrorResponse> {
-    let challenge_id = parse_challenge_id(&body.challenge_id)?;
     let passkey = state
         .core
         .sessions
         .finish_passkey_registration(
             &auth.session,
-            challenge_id,
+            &body.challenge_id,
             &body.response,
             body.name,
             context,
@@ -74,9 +72,9 @@ async fn authenticate_start(
     State(state): State<AuthState>,
     RequestContext(context): RequestContext,
 ) -> Result<Json<PasskeyChallenge<RequestChallengeResponse>>, ErrorResponse> {
-    let (id, options) = state.core.passkey.start_authentication(context).await?;
+    let (challenge_id, options) = state.core.passkey.start_authentication(context).await?;
     Ok(Json(PasskeyChallenge {
-        challenge_id: id.0.to_string(),
+        challenge_id,
         options,
     }))
 }
@@ -87,11 +85,10 @@ async fn authenticate_finish(
     RequestedTransport(transport): RequestedTransport,
     Json(body): Json<PasskeyAuthenticateFinishRequest>,
 ) -> Result<Response, ErrorResponse> {
-    let challenge_id = parse_challenge_id(&body.challenge_id)?;
     let outcome = state
         .core
         .passkey
-        .finish_authentication(challenge_id, &body.response, transport, context)
+        .finish_authentication(&body.challenge_id, &body.response, transport, context)
         .await?;
     auth_success(
         &state,

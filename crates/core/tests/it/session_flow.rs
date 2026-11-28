@@ -12,8 +12,7 @@ use doorman_core::session::{
     hash_token,
 };
 use doorman_core::storage::{
-    PasskeyChallengeId, PasskeyStore, SessionId, SessionStore, SessionTransport, User, UserId,
-    UserStore,
+    PasskeyStore, SessionId, SessionStore, SessionTransport, User, UserId, UserStore,
 };
 use doorman_test_support::{lifetime, request_context};
 use webauthn_rs::prelude::CreationChallengeResponse;
@@ -181,7 +180,7 @@ impl SessionWrite {
         h: &Harness,
         logged_in: &mut LoggedInUser,
         session: &ResolvedSession,
-        pending: (PasskeyChallengeId, CreationChallengeResponse),
+        pending: (String, CreationChallengeResponse),
     ) -> Result<(), Error> {
         let sessions = &h.session_manager;
         match self {
@@ -195,7 +194,7 @@ impl SessionWrite {
                 sessions
                     .finish_passkey_registration(
                         session,
-                        challenge_id,
+                        &challenge_id,
                         &response,
                         None,
                         request_context(),
@@ -365,7 +364,7 @@ async fn session_cap_in_recovery_cool_down_evicts_only_sessions_in_it() {
     let recovery = h
         .recovery
         .finish_recovery(
-            started.challenge_id,
+            &started.challenge_id,
             &attestation,
             None,
             RequestTransport::Cookie,
@@ -618,7 +617,7 @@ async fn every_event_a_session_causes_names_it_and_the_request_not_the_login() {
                 h.session_manager
                     .finish_passkey_registration(
                         current,
-                        challenge_id,
+                        &challenge_id,
                         &response,
                         None,
                         request.clone(),

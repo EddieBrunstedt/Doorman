@@ -210,27 +210,6 @@ pub trait SessionStore: Send + Sync {
     async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct PasskeyChallengeId(pub Uuid);
-
-impl PasskeyChallengeId {
-    pub fn new() -> Self {
-        Self(Uuid::new_v4())
-    }
-}
-
-impl Default for PasskeyChallengeId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl fmt::Display for PasskeyChallengeId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredPasskey {
     pub credential_id: Vec<u8>,
@@ -303,7 +282,7 @@ pub enum RegistrationPurpose {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredPasskeyRegistration {
-    pub id: PasskeyChallengeId,
+    pub token_hash: TokenHash,
     pub purpose: RegistrationPurpose,
     pub user_id: UserId,
     pub state: Vec<u8>,
@@ -321,7 +300,7 @@ pub enum AuthenticationPurpose {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredPasskeyAuthentication {
-    pub id: PasskeyChallengeId,
+    pub token_hash: TokenHash,
     pub purpose: AuthenticationPurpose,
     pub state: Vec<u8>,
     pub created_at: DateTime<Utc>,
@@ -364,7 +343,7 @@ pub trait PasskeyChallengeStore: Send + Sync {
 
     async fn take_registration(
         &self,
-        id: PasskeyChallengeId,
+        hash: &TokenHash,
     ) -> StorageResult<Option<StoredPasskeyRegistration>>;
 
     async fn delete_registrations_for_user(&self, user_id: UserId) -> StorageResult<u64>;
@@ -378,7 +357,7 @@ pub trait PasskeyChallengeStore: Send + Sync {
 
     async fn take_authentication(
         &self,
-        id: PasskeyChallengeId,
+        hash: &TokenHash,
     ) -> StorageResult<Option<StoredPasskeyAuthentication>>;
 
     async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64>;

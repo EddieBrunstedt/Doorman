@@ -199,7 +199,7 @@ async fn a_session_in_recovery_cool_down_still_needs_a_proof_to_add_a_passkey() 
         .session_manager
         .finish_passkey_registration(
             &in_cool_down,
-            challenge_id,
+            &challenge_id,
             &response,
             Some("backup".into()),
             request_context(),
@@ -297,6 +297,11 @@ async fn gated_action_with_fresh_proof_succeeds_and_audits() {
     let session = session_for(&h, &user).await;
 
     let proof = fresh_proof(&h, &session, &mut wa).await;
+    let debug = format!("{proof:?}");
+    assert!(
+        !debug.contains(&proof.challenge_id),
+        "Debug output leaked the reauth challenge token: {debug}"
+    );
     h.session_manager
         .perform(
             &session,
@@ -762,7 +767,7 @@ async fn register_passkey_in_cool_down(
     let registered = sessions
         .finish_passkey_registration(
             &session,
-            challenge_id,
+            &challenge_id,
             &response,
             Some("in cool-down".into()),
             request_context(),

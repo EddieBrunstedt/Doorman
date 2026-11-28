@@ -40,9 +40,9 @@ pub use crate::signup::{
 };
 pub use crate::storage::{
     AuthenticationPurpose, DpopProofId, DpopProofStore, EmailLink, EmailLinkPurpose,
-    EmailLinkStore, ExpiringStores, PasskeyChallengeId, PasskeyChallengeStore, PasskeyStore,
-    PasskeySummary, RecordStores, RegistrationPurpose, Session, SessionId, SessionStore,
-    SessionSummary, SessionTransport, Storage, StoredPasskey, StoredPasskeyAuthentication,
+    EmailLinkStore, ExpiringStores, PasskeyChallengeStore, PasskeyStore, PasskeySummary,
+    RecordStores, RegistrationPurpose, Session, SessionId, SessionStore, SessionSummary,
+    SessionTransport, Storage, StoredPasskey, StoredPasskeyAuthentication,
     StoredPasskeyRegistration, TokenHash, UsedDpopProof, User, UserId, UserStore,
 };
 pub use crate::user::{EmailChangeOutcome, UserConfig, UserManager};

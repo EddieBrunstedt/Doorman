@@ -16,9 +16,7 @@ use crate::recovery::CoolDownLength;
 use crate::recovery_cool_down::RecoveryCoolDown;
 use crate::session::SessionContext;
 use crate::session_records::LiveSession;
-use crate::storage::{
-    PasskeyChallengeId, RegistrationPurpose, SessionId, StoredPasskey, User, UserId,
-};
+use crate::storage::{RegistrationPurpose, SessionId, StoredPasskey, User, UserId};
 use crate::user_records::{OwnerRefusal, UserRecords};
 
 #[derive(Debug, Clone, Copy)]
@@ -159,7 +157,7 @@ impl PasskeyRegistrations {
 
     pub(crate) async fn finish(
         &self,
-        challenge_id: PasskeyChallengeId,
+        challenge_id: &str,
         response: &RegisterPublicKeyCredential,
         name: Option<String>,
         finish: RegistrationFinish<'_>,

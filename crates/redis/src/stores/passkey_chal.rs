@@ -2,12 +2,12 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::storage::{
-    PasskeyChallengeId, PasskeyChallengeStore, StoredPasskeyAuthentication,
-    StoredPasskeyRegistration, UserId,
+    PasskeyChallengeStore, StoredPasskeyAuthentication, StoredPasskeyRegistration, TokenHash,
+    UserId,
 };
 
 use crate::client::RedisClient;
-use crate::keys::{Family, Ownership};
+use crate::keys::{self, Family, Ownership};
 use crate::table::{Expiring, Insert, Table};
 
 impl Expiring for StoredPasskeyRegistration {
@@ -18,7 +18,7 @@ impl Expiring for StoredPasskeyRegistration {
     };
 
     fn id(&self) -> String {
-        self.id.0.to_string()
+        keys::token_hash_hex(&self.token_hash)
     }
 
     fn deadline(&self) -> DateTime<Utc> {
@@ -38,7 +38,7 @@ impl Expiring for StoredPasskeyAuthentication {
     };
 
     fn id(&self) -> String {
-        self.id.0.to_string()
+        keys::token_hash_hex(&self.token_hash)
     }
 
     fn deadline(&self) -> DateTime<Utc> {
@@ -77,9 +77,9 @@ impl PasskeyChallengeStore for RedisPasskeyChallengeStore {
 
     async fn take_registration(
         &self,
-        id: PasskeyChallengeId,
+        hash: &TokenHash,
     ) -> StorageResult<Option<StoredPasskeyRegistration>> {
-        self.registrations.take(&id.0.to_string()).await
+        self.registrations.take(&keys::token_hash_hex(hash)).await
     }
 
     async fn delete_registrations_for_user(&self, user_id: UserId) -> StorageResult<u64> {
@@ -99,9 +99,9 @@ impl PasskeyChallengeStore for RedisPasskeyChallengeStore {
 
     async fn take_authentication(
         &self,
-        id: PasskeyChallengeId,
+        hash: &TokenHash,
     ) -> StorageResult<Option<StoredPasskeyAuthentication>> {
-        self.authentications.take(&id.0.to_string()).await
+        self.authentications.take(&keys::token_hash_hex(hash)).await
     }
 
     async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {

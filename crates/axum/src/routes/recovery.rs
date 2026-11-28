@@ -12,9 +12,7 @@ use crate::dto::{
 };
 use crate::error::ErrorResponse;
 use crate::extractors::RequestContext;
-use crate::routes::{
-    RequestedTransport, parse_challenge_id, redeem_response, registration_success,
-};
+use crate::routes::{RequestedTransport, redeem_response, registration_success};
 use crate::state::AuthState;
 
 pub(crate) fn routes() -> Router<AuthState> {
@@ -56,9 +54,14 @@ async fn finish(
     RequestedTransport(transport): RequestedTransport,
     Json(body): Json<RegistrationFinishRequest>,
 ) -> Result<Response, ErrorResponse> {
-    let challenge_id = parse_challenge_id(&body.challenge_id)?;
     let outcome = manager(&state)
-        .finish_recovery(challenge_id, &body.response, body.name, transport, context)
+        .finish_recovery(
+            &body.challenge_id,
+            &body.response,
+            body.name,
+            transport,
+            context,
+        )
         .await?;
     registration_success(&state, outcome)
 }

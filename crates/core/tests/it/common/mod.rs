@@ -32,10 +32,10 @@ use doorman_core::session::{
 };
 use doorman_core::signup::{SignupConfig, SignupManager};
 use doorman_core::storage::{
-    EmailLink, EmailLinkStore, ExpiringStores, PasskeyChallengeId, PasskeyChallengeStore,
-    PasskeyStore, PasskeyUse, RecordStores, Session, SessionId, SessionStore, SessionTransport,
-    Storage, StoredPasskey, StoredPasskeyAuthentication, StoredPasskeyRegistration, TokenHash,
-    User, UserId, UserStatus, UserStore,
+    EmailLink, EmailLinkStore, ExpiringStores, PasskeyChallengeStore, PasskeyStore, PasskeyUse,
+    RecordStores, Session, SessionId, SessionStore, SessionTransport, Storage, StoredPasskey,
+    StoredPasskeyAuthentication, StoredPasskeyRegistration, TokenHash, User, UserId, UserStatus,
+    UserStore,
 };
 use doorman_core::user::UserManager;
 pub use doorman_test_support::token_from_email;
@@ -453,9 +453,9 @@ impl PasskeyChallengeStore for HeldPasskeyChallengeStore {
 
     async fn take_registration(
         &self,
-        id: PasskeyChallengeId,
+        hash: &TokenHash,
     ) -> StorageResult<Option<StoredPasskeyRegistration>> {
-        self.inner.take_registration(id).await
+        self.inner.take_registration(hash).await
     }
 
     async fn delete_registrations_for_user(&self, user_id: UserId) -> StorageResult<u64> {
@@ -475,9 +475,9 @@ impl PasskeyChallengeStore for HeldPasskeyChallengeStore {
 
     async fn take_authentication(
         &self,
-        id: PasskeyChallengeId,
+        hash: &TokenHash,
     ) -> StorageResult<Option<StoredPasskeyAuthentication>> {
-        self.inner.take_authentication(id).await
+        self.inner.take_authentication(hash).await
     }
 
     async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
@@ -836,7 +836,7 @@ pub async fn register_passkey(
     let registered = sessions
         .finish_passkey_registration(
             &session,
-            challenge_id,
+            &challenge_id,
             &response,
             name.map(ToOwned::to_owned),
             request_context(),
@@ -880,7 +880,7 @@ pub async fn provision_user(h: &Harness, email: &str) -> User {
     let outcome = h
         .signup
         .finish_signup(
-            started.challenge_id,
+            &started.challenge_id,
             &attestation,
             Some("initial device".into()),
             RequestTransport::Cookie,
@@ -944,7 +944,7 @@ pub async fn log_in(
         .expect("start login");
     let assertion = wa.do_authentication(options, credential_id);
     h.passkey
-        .finish_authentication(challenge_id, &assertion, RequestTransport::Cookie, context)
+        .finish_authentication(&challenge_id, &assertion, RequestTransport::Cookie, context)
         .await
         .expect("finish login")
         .session

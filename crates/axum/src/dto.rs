@@ -235,10 +235,19 @@ pub struct PasskeyRenameRequest {
     pub name: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct PasskeyChallenge<T> {
     pub challenge_id: String,
     pub options: T,
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for PasskeyChallenge<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasskeyChallenge")
+            .field("challenge_id", &"<redacted>")
+            .field("options", &self.options)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -309,6 +318,21 @@ mod tests {
         assert!(
             !rendered.contains("super-secret-dpop-token"),
             "Debug output leaked the cleartext token: {rendered}"
+        );
+        assert!(rendered.contains("<redacted>"), "expected redaction marker");
+    }
+
+    #[test]
+    fn passkey_challenge_debug_redacts_challenge_id() {
+        let challenge = PasskeyChallenge {
+            challenge_id: "super-secret-challenge-token".to_string(),
+            options: "options",
+        };
+
+        let rendered = format!("{challenge:?}");
+        assert!(
+            !rendered.contains("super-secret-challenge-token"),
+            "Debug output leaked the challenge token: {rendered}"
         );
         assert!(rendered.contains("<redacted>"), "expected redaction marker");
     }

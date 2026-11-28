@@ -1,9 +1,9 @@
 use chrono::{DateTime, Duration, Utc};
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
-    AuthenticationPurpose, DpopProofId, EmailLink, EmailLinkPurpose, PasskeyChallengeId,
-    RegistrationPurpose, Session, SessionId, SessionTransport, StoredPasskeyAuthentication,
-    StoredPasskeyRegistration, UsedDpopProof, UserId,
+    AuthenticationPurpose, DpopProofId, EmailLink, EmailLinkPurpose, RegistrationPurpose, Session,
+    SessionId, SessionTransport, StoredPasskeyAuthentication, StoredPasskeyRegistration,
+    UsedDpopProof, UserId,
 };
 use doorman_mongodb::MongoDbStorage;
 use mongodb::Database;
@@ -139,7 +139,7 @@ async fn every_row_expires_at_its_deadline() {
     );
 
     let registration = StoredPasskeyRegistration {
-        id: PasskeyChallengeId::new(),
+        token_hash: hash_token("native-expiry-registration"),
         purpose: RegistrationPurpose::Signup,
         user_id: UserId::new(),
         state: b"registration-state".to_vec(),
@@ -157,7 +157,10 @@ async fn every_row_expires_at_its_deadline() {
         stored_expires_at(
             &db,
             "passkey_registrations",
-            doc! { "_id": registration.id.0.to_string() },
+            doc! { "_id": Bson::Binary(mongodb::bson::Binary {
+                subtype: mongodb::bson::spec::BinarySubtype::Generic,
+                bytes: registration.token_hash.0.to_vec(),
+            }) },
         )
         .await,
         bson_date(registration.expires_at),
@@ -165,7 +168,7 @@ async fn every_row_expires_at_its_deadline() {
     );
 
     let authentication = StoredPasskeyAuthentication {
-        id: PasskeyChallengeId::new(),
+        token_hash: hash_token("native-expiry-authentication"),
         purpose: AuthenticationPurpose::Login,
         state: b"authentication-state".to_vec(),
         created_at: now,
@@ -180,7 +183,10 @@ async fn every_row_expires_at_its_deadline() {
         stored_expires_at(
             &db,
             "passkey_authentications",
-            doc! { "_id": authentication.id.0.to_string() },
+            doc! { "_id": Bson::Binary(mongodb::bson::Binary {
+                subtype: mongodb::bson::spec::BinarySubtype::Generic,
+                bytes: authentication.token_hash.0.to_vec(),
+            }) },
         )
         .await,
         bson_date(authentication.expires_at),

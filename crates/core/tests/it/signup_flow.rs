@@ -216,7 +216,7 @@ async fn signup_link_issued_before_signup_finished_is_refused_after() {
     let outcome = h
         .signup
         .finish_signup(
-            started.challenge_id,
+            &started.challenge_id,
             &authenticator().do_registration(started.options),
             None,
             RequestTransport::Cookie,
@@ -269,7 +269,7 @@ async fn signup_registration_cannot_finish_once_signup_finished_elsewhere() {
     let err = h
         .signup
         .finish_signup(
-            started.challenge_id,
+            &started.challenge_id,
             &authenticator().do_registration(started.options),
             None,
             RequestTransport::Cookie,
@@ -346,7 +346,7 @@ async fn finish_sends_no_security_notice() {
     let outcome = h
         .signup
         .finish_signup(
-            started.challenge_id,
+            &started.challenge_id,
             &authenticator().do_registration(started.options),
             Some("alice device".into()),
             RequestTransport::Cookie,

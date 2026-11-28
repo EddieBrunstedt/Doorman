@@ -11,7 +11,7 @@ use crate::passkey_registration::{
 };
 use crate::security_notice::{SecurityNotice, SecurityNotices};
 use crate::session::{RequestTransport, SessionContext};
-use crate::storage::{EmailLinkPurpose, PasskeyChallengeId, PasskeySummary, User, UserId};
+use crate::storage::{EmailLinkPurpose, PasskeySummary, User, UserId};
 use crate::user_records::UserRecords;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,7 +103,7 @@ impl EmailLinkRegistration {
 
     pub(crate) async fn finish(
         &self,
-        challenge_id: PasskeyChallengeId,
+        challenge_id: &str,
         response: &RegisterPublicKeyCredential,
         name: Option<String>,
         transport: RequestTransport,

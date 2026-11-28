@@ -9,9 +9,7 @@ use doorman_core::passkey::StartedRegistration;
 use doorman_core::session::{
     IdleTimeout, IssuedSession, RequestTransport, SessionConfig, SessionExpiry, hash_token,
 };
-use doorman_core::storage::{
-    PasskeyChallengeId, SessionStore, SessionTransport, User, UserId, UserStatus, UserStore,
-};
+use doorman_core::storage::{SessionStore, SessionTransport, User, UserId, UserStatus, UserStore};
 use doorman_test_support::{DpopClient, dpop_origin, lifetime, request_context};
 use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential};
 
@@ -387,8 +385,8 @@ enum Issuer {
 
 #[derive(Clone)]
 enum Finish {
-    Login(PasskeyChallengeId, PublicKeyCredential),
-    Registration(Issuer, PasskeyChallengeId, RegisterPublicKeyCredential),
+    Login(String, PublicKeyCredential),
+    Registration(Issuer, String, RegisterPublicKeyCredential),
 }
 
 async fn redeem_emailed_link(h: &Harness, issuer: Issuer, token: &str) -> StartedRegistration {
@@ -462,17 +460,17 @@ async fn finish(
     match finish {
         Finish::Login(challenge, assertion) => h
             .passkey
-            .finish_authentication(challenge, &assertion, transport, context)
+            .finish_authentication(&challenge, &assertion, transport, context)
             .await
             .map(|outcome| outcome.session),
         Finish::Registration(Issuer::Signup, challenge, attestation) => h
             .signup
-            .finish_signup(challenge, &attestation, None, transport, context)
+            .finish_signup(&challenge, &attestation, None, transport, context)
             .await
             .map(|outcome| outcome.session),
         Finish::Registration(_, challenge, attestation) => h
             .recovery
-            .finish_recovery(challenge, &attestation, None, transport, context)
+            .finish_recovery(&challenge, &attestation, None, transport, context)
             .await
             .map(|outcome| outcome.session),
     }

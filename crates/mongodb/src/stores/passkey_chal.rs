@@ -2,13 +2,13 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use doorman_core::error::StorageResult;
 use doorman_core::storage::{
-    PasskeyChallengeId, PasskeyChallengeStore, StoredPasskeyAuthentication,
-    StoredPasskeyRegistration, UserId,
+    PasskeyChallengeStore, StoredPasskeyAuthentication, StoredPasskeyRegistration, TokenHash,
+    UserId,
 };
 use mongodb::bson::doc;
 
 use crate::db::{Coll, err};
-use crate::model::{self, challenge_id_str, to_bson_dt};
+use crate::model::{self, to_bson_dt, token_hash_bson};
 
 pub(crate) struct MongoPasskeyChallengeStore {
     registrations: Coll,
@@ -36,9 +36,9 @@ impl PasskeyChallengeStore for MongoPasskeyChallengeStore {
 
     async fn take_registration(
         &self,
-        id: PasskeyChallengeId,
+        hash: &TokenHash,
     ) -> StorageResult<Option<StoredPasskeyRegistration>> {
-        let filter = doc! { "_id": challenge_id_str(id) };
+        let filter = doc! { "_id": token_hash_bson(hash) };
         match self
             .registrations
             .find_one_and_delete(filter)
@@ -81,9 +81,9 @@ impl PasskeyChallengeStore for MongoPasskeyChallengeStore {
 
     async fn take_authentication(
         &self,
-        id: PasskeyChallengeId,
+        hash: &TokenHash,
     ) -> StorageResult<Option<StoredPasskeyAuthentication>> {
-        let filter = doc! { "_id": challenge_id_str(id) };
+        let filter = doc! { "_id": token_hash_bson(hash) };
         match self
             .authentications
             .find_one_and_delete(filter)

@@ -18,13 +18,13 @@ async fn reauth_start(
     auth: AuthSession,
     RequestContext(context): RequestContext,
 ) -> Result<Json<PasskeyChallenge<RequestChallengeResponse>>, ErrorResponse> {
-    let (id, options) = state
+    let (challenge_id, options) = state
         .core
         .sessions
         .start_reauth(&auth.session, context)
         .await?;
     Ok(Json(PasskeyChallenge {
-        challenge_id: id.0.to_string(),
+        challenge_id,
         options,
     }))
 }

@@ -10,8 +10,7 @@ use doorman_core::dpop::ProvenDpopKey;
 use doorman_core::passkey::{RegistrationOutcome, StartedRegistration};
 use doorman_core::reauth::ReauthProof;
 use doorman_core::session::{IssuedSession, RequestTransport, SessionContext};
-use doorman_core::storage::{PasskeyChallengeId, SessionTransport, User};
-use uuid::Uuid;
+use doorman_core::storage::{SessionTransport, User};
 use webauthn_rs::prelude::CreationChallengeResponse;
 
 use crate::browser::sent_by_browser;
@@ -94,20 +93,12 @@ pub(crate) fn no_content(
     Ok(response)
 }
 
-pub(crate) fn parse_challenge_id(raw: &str) -> Result<PasskeyChallengeId, ErrorResponse> {
-    Uuid::parse_str(raw)
-        .map(PasskeyChallengeId)
-        .map_err(|_| ErrorResponse(doorman_core::Error::InvalidPasskeyChallenge))
-}
-
-impl TryFrom<Reauthentication> for ReauthProof {
-    type Error = ErrorResponse;
-
-    fn try_from(reauth: Reauthentication) -> Result<Self, ErrorResponse> {
-        Ok(ReauthProof {
-            challenge_id: parse_challenge_id(&reauth.challenge_id)?,
+impl From<Reauthentication> for ReauthProof {
+    fn from(reauth: Reauthentication) -> Self {
+        Self {
+            challenge_id: reauth.challenge_id,
             assertion: reauth.assertion,
-        })
+        }
     }
 }
 
@@ -118,7 +109,7 @@ pub(crate) async fn perform(
     reauth: Option<Reauthentication>,
     context: SessionContext,
 ) -> Result<CurrentSession, ErrorResponse> {
-    let proof = reauth.map(ReauthProof::try_from).transpose()?;
+    let proof = reauth.map(ReauthProof::from);
     Ok(state
         .core
         .sessions
@@ -130,7 +121,7 @@ pub(crate) fn redeem_response(
     outcome: StartedRegistration,
 ) -> Json<PasskeyChallenge<CreationChallengeResponse>> {
     Json(PasskeyChallenge {
-        challenge_id: outcome.challenge_id.0.to_string(),
+        challenge_id: outcome.challenge_id,
         options: outcome.options,
     })
 }

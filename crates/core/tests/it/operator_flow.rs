@@ -3,6 +3,7 @@ use doorman_core::audit::RecoveryFailureReason;
 use doorman_core::audit::{Actor, AuditEvent, AuditEventKind, OperatorActor, SecretKind};
 use doorman_core::destructive::DestructiveAction;
 use doorman_core::security_notice::{NoticePolicy, OperatorNotice};
+use doorman_core::session::hash_token;
 use doorman_core::storage::{
     PasskeyChallengeStore, PasskeyStore, SessionId, SessionStore, UserId, UserStatus, UserStore,
 };
@@ -177,7 +178,7 @@ async fn operator_delete_cascades_all_stores() {
 
     assert!(
         h.challenges
-            .take_registration(challenge_id)
+            .take_registration(&hash_token(&challenge_id))
             .await
             .expect("take registration")
             .is_none(),
