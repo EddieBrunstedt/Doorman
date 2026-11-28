@@ -43,6 +43,7 @@ impl Link {
                     .request_signup("new@example.com", None, request_context())
                     .await
                     .expect("signup request");
+                h.drain().await;
                 let email = h.email.sent().pop().expect("signup link queued");
                 let user = h
                     .users
@@ -58,6 +59,7 @@ impl Link {
                     .request_recovery("alice@example.com", request_context())
                     .await
                     .expect("recovery request");
+                h.drain().await;
                 let email = h
                     .email
                     .sent()

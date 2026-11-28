@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::audit::{AuditDispatch, AuditSink};
+use crate::background::{BackgroundConfig, BackgroundTasks};
 use crate::clock::{Clock, SystemClock};
 use crate::context::CoreDeps;
 use crate::destructive::DestructiveActions;
@@ -29,6 +30,7 @@ pub struct AuthCore {
     pub recovery: RecoveryManager,
     pub user: UserManager,
     pub operator: OperatorManager,
+    background: BackgroundTasks,
     expiring: ExpiringStores,
     clock: Arc<dyn Clock>,
 }
@@ -40,6 +42,10 @@ impl AuthCore {
 
     pub async fn purge_expired(&self) -> PurgeSummary {
         self.expiring.purge_all_expired(self.clock.now()).await
+    }
+
+    pub async fn drain(&self) {
+        self.background.drain().await;
     }
 }
 
@@ -65,6 +71,7 @@ pub struct AuthCoreBuilder {
     recovery: Option<RecoveryConfig>,
     user: Option<UserConfig>,
     notice_policy: Option<NoticePolicy>,
+    background: Option<BackgroundConfig>,
 }
 
 impl AuthCoreBuilder {
@@ -79,6 +86,7 @@ impl AuthCoreBuilder {
             recovery: None,
             user: None,
             notice_policy: None,
+            background: None,
         }
     }
 
@@ -122,6 +130,11 @@ impl AuthCoreBuilder {
         self
     }
 
+    pub fn background(mut self, config: BackgroundConfig) -> Self {
+        self.background = Some(config);
+        self
+    }
+
     pub fn build(self) -> AuthCore {
         let AuthCoreRequired {
             storage,
@@ -162,10 +175,12 @@ impl AuthCoreBuilder {
             session_config,
         );
 
+        let background = BackgroundTasks::new(self.background.unwrap_or_default());
         let expiring = storage.expiring.clone();
         let deps = CoreDeps::new(
             clock.clone(),
             audit,
+            background.clone(),
             mailer,
             notices,
             rate_limits,
@@ -201,6 +216,7 @@ impl AuthCoreBuilder {
             recovery,
             user,
             operator,
+            background,
             expiring,
             clock,
         }

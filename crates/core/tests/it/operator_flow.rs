@@ -831,6 +831,7 @@ async fn disable_blocks_recovery_then_enable_restores_it() {
         .request_recovery("alice@example.com", request_context())
         .await
         .expect("silent ok for a disabled user");
+    h.drain().await;
 
     assert_eq!(
         h.email.sent().len(),
@@ -856,6 +857,7 @@ async fn disable_blocks_recovery_then_enable_restores_it() {
         .request_recovery("alice@example.com", request_context())
         .await
         .expect("recovery request after enable");
+    h.drain().await;
     let link = h
         .email
         .sent()

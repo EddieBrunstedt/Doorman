@@ -16,8 +16,8 @@ use doorman_core::storage::{PasskeyStore, User, UserStore};
 use doorman_test_support::{MockClock, request_context};
 
 use crate::common::{
-    Harness, SIGNUP_URL, authenticator, kinds, provision_user, token_from_email, ts,
-    within_deadline,
+    Harness, NeverDelivers, SIGNUP_URL, authenticator, kinds, make_user, provision_user,
+    token_from_email, ts, within_deadline,
 };
 
 #[tokio::test]
@@ -27,6 +27,7 @@ async fn request_provisions_user_for_new_email() {
         .request_signup("Alice@Example.com", None, request_context())
         .await
         .expect("request");
+    h.drain().await;
 
     let user = h
         .users
@@ -59,10 +60,22 @@ async fn concurrent_requests_for_one_new_email_both_succeed() {
 
     let (first, second, _) = within_deadline(async {
         tokio::join!(
-            h.signup
-                .request_signup("race@example.com", None, request_context()),
-            h.signup
-                .request_signup("race@example.com", None, request_context()),
+            async {
+                let res = h
+                    .signup
+                    .request_signup("race@example.com", None, request_context())
+                    .await;
+                h.drain().await;
+                res
+            },
+            async {
+                let res = h
+                    .signup
+                    .request_signup("race@example.com", None, request_context())
+                    .await;
+                h.drain().await;
+                res
+            },
             release.wait(),
         )
     })
@@ -89,6 +102,7 @@ async fn request_for_email_with_passkeys_is_silent_and_audited() {
         .request_signup("alice@example.com", None, request_context())
         .await
         .expect("silent ok");
+    h.drain().await;
     assert_eq!(h.email.sent().len(), emails_before, "no extra link sent");
 
     assert_eq!(
@@ -108,6 +122,7 @@ async fn request_before_signup_finished_reissues_signup_link() {
         .request_signup("alice@example.com", None, request_context())
         .await
         .expect("first request");
+    h.drain().await;
     assert_eq!(h.email.sent().len(), 1, "first link sent");
     let first_token = token_from_email(&h.email.sent()[0].body_text, SIGNUP_URL);
 
@@ -115,6 +130,7 @@ async fn request_before_signup_finished_reissues_signup_link() {
         .request_signup("alice@example.com", None, request_context())
         .await
         .expect("reissue");
+    h.drain().await;
     assert_eq!(h.email.sent().len(), 2, "fresh link re-sent");
 
     let second_token = token_from_email(&h.email.sent()[1].body_text, SIGNUP_URL);
@@ -159,6 +175,7 @@ async fn request_after_signup_finished_sends_no_link_even_without_passkeys() {
         .request_signup("alice@example.com", None, request_context())
         .await
         .expect("silent ok");
+    h.drain().await;
 
     assert_eq!(h.email.sent().len(), mail_before, "no signup link sent");
     assert_eq!(
@@ -203,6 +220,7 @@ async fn signup_link_issued_before_signup_finished_is_refused_after() {
         .request_signup("alice@example.com", None, request_context())
         .await
         .expect("first request");
+    h.drain().await;
     let started = h
         .signup
         .redeem_signup_link(&last_signup_token(&h), request_context())
@@ -212,6 +230,7 @@ async fn signup_link_issued_before_signup_finished_is_refused_after() {
         .request_signup("alice@example.com", None, request_context())
         .await
         .expect("second request");
+    h.drain().await;
     let spare = last_signup_token(&h);
     let outcome = h
         .signup
@@ -249,6 +268,7 @@ async fn signup_registration_cannot_finish_once_signup_finished_elsewhere() {
         .request_signup("alice@example.com", None, request_context())
         .await
         .expect("request");
+    h.drain().await;
     let started = h
         .signup
         .redeem_signup_link(&last_signup_token(&h), request_context())
@@ -295,6 +315,7 @@ async fn redeem_starts_passkey_registration() {
         .request_signup("user@example.com", None, request_context())
         .await
         .expect("request");
+    h.drain().await;
     let token = token_from_email(&h.email.sent()[0].body_text, SIGNUP_URL);
 
     let outcome = h
@@ -335,6 +356,7 @@ async fn finish_sends_no_security_notice() {
         .request_signup("alice@example.com", None, request_context())
         .await
         .expect("request");
+    h.drain().await;
     let token = token_from_email(&h.email.sent()[0].body_text, SIGNUP_URL);
     let started = h
         .signup
@@ -378,10 +400,12 @@ async fn request_response_shape_is_identical_known_unknown_and_on_send_failure()
         .request_signup("fresh@example.com", None, request_context())
         .await
         .expect("unknown address Ok");
+    h.drain().await;
     h.signup
         .request_signup("fresh@example.com", None, request_context())
         .await
         .expect("known address Ok");
+    h.drain().await;
 
     h.email.fail_after_successful_sends(h.email.sent().len());
     h.signup
@@ -392,6 +416,7 @@ async fn request_response_shape_is_identical_known_unknown_and_on_send_failure()
         .request_signup("fresh@example.com", None, request_context())
         .await
         .expect("known address Ok despite send failure");
+    h.drain().await;
 
     let provisioned = h
         .users
@@ -424,6 +449,7 @@ async fn custom_emails_override_signup_subject_and_html() {
         .request_signup("user@example.com", None, request_context())
         .await
         .expect("request");
+    h.drain().await;
 
     let sent = h.email.sent();
     assert_eq!(sent.len(), 1);
@@ -505,6 +531,7 @@ async fn default_open_policy_completes_signup() {
         .request_signup("open@example.com", None, request_context())
         .await
         .expect("default-open request succeeds");
+    h.drain().await;
 
     assert_eq!(h.email.sent().len(), 1, "signup link sent");
     assert!(
@@ -526,6 +553,7 @@ async fn deny_silently_returns_ok_without_email_or_user() {
         .request_signup("blocked@example.com", None, request_context())
         .await
         .expect("silent denial returns Ok");
+    h.drain().await;
 
     assert_eq!(h.email.sent().len(), 0, "no link sent on silent denial");
     assert!(
@@ -669,5 +697,31 @@ async fn denied_attempt_still_spends_rate_limit_budget() {
         policy.calls().len(),
         1,
         "policy not reached once budget spent"
+    );
+}
+
+#[tokio::test]
+async fn a_signup_request_answers_as_fast_for_a_new_address_as_for_a_user() {
+    let h = Harness::builder()
+        .email_sender(Arc::new(NeverDelivers))
+        .build();
+    make_user(&h, "alice@example.com").await;
+
+    let answered = |email: &'static str| {
+        let signup = h.signup.clone();
+        async move {
+            tokio::time::timeout(
+                Duration::from_millis(500),
+                signup.request_signup(email, None, request_context()),
+            )
+            .await
+            .is_ok()
+        }
+    };
+
+    assert!(answered("alice@example.com").await);
+    assert!(
+        answered("new@example.com").await,
+        "the answer for an address nobody holds waits on the email sender, and the answer for a user's doesn't",
     );
 }

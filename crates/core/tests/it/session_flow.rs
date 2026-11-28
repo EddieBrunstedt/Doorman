@@ -344,6 +344,7 @@ async fn session_cap_in_recovery_cool_down_evicts_only_sessions_in_it() {
         .request_recovery("alice@example.com", request_context())
         .await
         .expect("request recovery");
+    h.drain().await;
     let link = h
         .email
         .sent()

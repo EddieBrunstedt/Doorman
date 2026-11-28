@@ -51,6 +51,7 @@ impl Link {
                     .request_signup("new@example.com", None, request_context())
                     .await
                     .expect("request signup");
+                h.drain().await;
                 h.users
                     .find_user_by_email("new@example.com")
                     .await
@@ -67,12 +68,16 @@ impl Link {
             Link::Signup => {
                 h.signup
                     .request_signup("new@example.com", None, context)
-                    .await
+                    .await?;
+                h.drain().await;
+                Ok(())
             }
             Link::Recovery => {
                 h.recovery
                     .request_recovery("alice@example.com", context)
-                    .await
+                    .await?;
+                h.drain().await;
+                Ok(())
             }
             Link::EmailChange => h
                 .session_manager

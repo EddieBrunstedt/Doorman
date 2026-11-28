@@ -11,9 +11,9 @@ use doorman_core::audit::{
     AuditEvent, AuditEventKind, AuditSink, OperatorActor, RedemptionFailureReason, SecretKind,
 };
 use doorman_core::clock::Clock;
-use doorman_core::email::{DefaultEmailTemplates, EmailSender, EmailTemplates};
+use doorman_core::email::{DefaultEmailTemplates, Email, EmailSender, EmailTemplates};
 use doorman_core::email_link::{LinkTemplate, LinkTemplates};
-use doorman_core::error::{StorageError, StorageResult};
+use doorman_core::error::{EmailResult, StorageError, StorageResult};
 use doorman_core::memory::{
     InMemoryDpopProofStore, InMemoryEmailLinkStore, InMemoryPasskeyChallengeStore,
     InMemoryPasskeyStore, InMemorySessionStore, InMemoryUserStore,
@@ -86,6 +86,7 @@ pub struct CountingUserStore {
     inner: Arc<InMemoryUserStore>,
     reads: AtomicUsize,
     create_hold: Mutex<Option<(Arc<Barrier>, usize)>>,
+    next_create_hold: WriteHold,
     signup_mark_hold: WriteHold,
     delete_hold: WriteHold,
 }
@@ -103,6 +104,10 @@ impl CountingUserStore {
         let barrier = Arc::new(Barrier::new(creates + 1));
         *self.create_hold.lock().expect("create hold lock") = Some((barrier.clone(), creates));
         barrier
+    }
+
+    pub fn hold_next_user_create(&self) -> Arc<Barrier> {
+        self.next_create_hold.hold_next()
     }
 
     pub fn hold_next_signup_mark(&self) -> Arc<Barrier> {
@@ -127,6 +132,7 @@ impl UserStore for CountingUserStore {
         if let Some(barrier) = barrier {
             barrier.wait().await;
         }
+        self.next_create_hold.pass().await;
         self.inner.create_user(user).await
     }
 
@@ -496,6 +502,7 @@ impl PasskeyChallengeStore for HeldPasskeyChallengeStore {
 }
 
 pub struct Harness {
+    core: AuthCore,
     pub passkey: PasskeyManager,
     pub signup: SignupManager,
     pub recovery: RecoveryManager,
@@ -529,6 +536,10 @@ impl Harness {
         HarnessBuilder::new()
     }
 
+    pub async fn drain(&self) {
+        self.core.drain().await;
+    }
+
     pub fn another_process(&self) -> AuthCore {
         self.another_process_with(self.session_config.clone())
     }
@@ -549,12 +560,22 @@ impl Harness {
     }
 }
 
+pub struct NeverDelivers;
+
+#[async_trait]
+impl EmailSender for NeverDelivers {
+    async fn send(&self, _email: Email) -> EmailResult<()> {
+        std::future::pending().await
+    }
+}
+
 pub struct HarnessBuilder {
     signup: SignupConfig,
     recovery: RecoveryConfig,
     session_config: SessionConfig,
     passkey: PasskeyConfig,
     rate_limiting: RateLimiting,
+    email_sender: Option<Arc<dyn EmailSender>>,
     email_templates: Arc<dyn EmailTemplates>,
     notice_policy: NoticePolicy,
     reauth_policy: ReauthPolicy,
@@ -571,10 +592,16 @@ impl HarnessBuilder {
             },
             passkey: passkey_config(),
             rate_limiting: RateLimiting::Disabled,
+            email_sender: None,
             email_templates: Arc::new(DefaultEmailTemplates),
             notice_policy: NoticePolicy::default(),
             reauth_policy: ReauthPolicy::disabled(),
         }
+    }
+
+    pub fn email_sender(mut self, sender: Arc<dyn EmailSender>) -> Self {
+        self.email_sender = Some(sender);
+        self
     }
 
     pub fn reauth_policy(mut self, policy: ReauthPolicy) -> Self {
@@ -634,6 +661,7 @@ impl HarnessBuilder {
             inner: users.clone(),
             reads: AtomicUsize::new(0),
             create_hold: Mutex::new(None),
+            next_create_hold: WriteHold::default(),
             signup_mark_hold: WriteHold::default(),
             delete_hold: WriteHold::default(),
         });
@@ -669,9 +697,12 @@ impl HarnessBuilder {
             },
         };
 
+        let email_sender = self
+            .email_sender
+            .unwrap_or_else(|| email.clone() as Arc<dyn EmailSender>);
         let core = AuthCore::builder(AuthCoreRequired {
             storage: storage.clone(),
-            email_sender: email.clone() as Arc<dyn EmailSender>,
+            email_sender,
             audit_sink: audit.clone() as Arc<dyn AuditSink>,
             passkey: self.passkey,
             reauthentication: self.reauth_policy,
@@ -688,12 +719,13 @@ impl HarnessBuilder {
         .build();
 
         Harness {
-            passkey: core.passkey,
-            signup: core.signup,
-            recovery: core.recovery,
-            user: core.user,
-            operator: core.operator,
-            session_manager: core.sessions,
+            passkey: core.passkey.clone(),
+            signup: core.signup.clone(),
+            recovery: core.recovery.clone(),
+            user: core.user.clone(),
+            operator: core.operator.clone(),
+            session_manager: core.sessions.clone(),
+            core,
             users,
             user_store,
             sessions,
@@ -871,6 +903,7 @@ pub async fn provision_user(h: &Harness, email: &str) -> User {
         .request_signup(email, None, request_context())
         .await
         .expect("signup request");
+    h.drain().await;
     let signup_email = h
         .email
         .sent()

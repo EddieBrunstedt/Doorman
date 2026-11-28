@@ -16,7 +16,7 @@ use doorman_axum::dto::{
     SignupRedeemRequest, SignupRequest, UserDto,
 };
 use doorman_axum::extractors::AuthUser;
-use doorman_axum::{AuthService, AuthServiceBuilder, PurgeSchedule};
+use doorman_axum::{AuthService, AuthServiceBuilder, AuthState, PurgeSchedule};
 use doorman_core::assembly::{AuthCore, AuthCoreBuilder, AuthCoreRequired};
 use doorman_core::audit::NoopAuditSink;
 use doorman_core::clock::{Clock, SystemClock};
@@ -121,6 +121,7 @@ pub fn session_config() -> SessionConfig {
 
 pub struct TestApp {
     router: Router,
+    state: AuthState,
     prefix: &'static str,
     // DPoP clients sign their proofs by the time the core keeps.
     clock: Arc<dyn Clock>,
@@ -189,12 +190,14 @@ impl TestApp {
 
         let http = AuthService::builder(core, PurgeSchedule::external()).cookie(insecure_cookie());
         let auth = customise_http(http).build().expect("auth built");
+        let state = auth.state().clone();
         let sessions = auth.state().sessions().clone();
 
         let router = compose(&auth);
 
         TestApp {
             router,
+            state,
             prefix: "",
             clock: Arc::new(SystemClock),
             default_headers: HeaderMap::new(),
@@ -323,6 +326,10 @@ impl TestApp {
             .expect("update user status");
     }
 
+    pub async fn drain(&self) {
+        self.state.drain().await;
+    }
+
     pub fn last_link(&self, template: &str) -> String {
         let prefix = template.split('{').next().expect("template prefix");
         let email = self
@@ -377,6 +384,7 @@ impl TestApp {
             .send()
             .await;
         assert_eq!(request.status, StatusCode::NO_CONTENT);
+        self.drain().await;
 
         let redeem = self
             .post("/auth/signup/redeem")
@@ -439,6 +447,7 @@ impl TestApp {
             .send()
             .await;
         assert_eq!(request.status, StatusCode::NO_CONTENT);
+        self.drain().await;
 
         let redeem = self
             .post("/auth/recovery/redeem")

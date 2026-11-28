@@ -3,6 +3,7 @@ use std::time::Duration;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::audit::{AuditDispatch, AuditEventKind, RecoveryFailureReason};
+use crate::background::BackgroundTasks;
 use crate::context::CoreDeps;
 use crate::email::{EmailAddress, Mailer};
 use crate::email_link::{Issued, LinkTemplate};
@@ -68,6 +69,7 @@ impl Default for RecoveryConfig {
 pub struct RecoveryManager {
     records: UserRecords,
     registration: EmailLinkRegistration,
+    background: BackgroundTasks,
     mailer: Mailer,
     notices: SecurityNotices,
     rate_limits: RateLimitEnforcer,
@@ -90,6 +92,7 @@ impl RecoveryManager {
                 template,
                 config.token_lifetime,
             ),
+            background: deps.background.clone(),
             mailer: deps.mailer.clone(),
             notices: deps.notices.clone(),
             rate_limits: deps.rate_limits.clone(),
@@ -108,29 +111,46 @@ impl RecoveryManager {
             .enforce(&context, Attempt::RecoveryRequest { email: &address })
             .await?;
 
-        let Some(user) = self.records.find_by_email(&address).await? else {
-            self.audit
-                .emit(
-                    &context,
-                    AuditEventKind::RecoveryRequested { user_id: None },
-                )
-                .await;
-            self.audit
-                .emit(
-                    &context,
-                    AuditEventKind::RecoveryFailed {
-                        user_id: None,
-                        reason: RecoveryFailureReason::UnknownEmail,
-                    },
-                )
-                .await;
-            return Ok(());
+        // User lookup, link write and mail delivery all vary with whether the address has a user,
+        // so they run off the request path.
+        let manager = self.clone();
+        self.background.dispatch("recovery_request", async move {
+            manager.complete_request(address, context).await;
+        })?;
+        Ok(())
+    }
+
+    async fn complete_request(self, address: EmailAddress, context: SessionContext) {
+        let user = match self.records.find_by_email(&address).await {
+            Ok(Some(user)) => user,
+            Ok(None) => {
+                self.audit
+                    .emit(
+                        &context,
+                        AuditEventKind::RecoveryRequested { user_id: None },
+                    )
+                    .await;
+                self.audit
+                    .emit(
+                        &context,
+                        AuditEventKind::RecoveryFailed {
+                            user_id: None,
+                            reason: RecoveryFailureReason::UnknownEmail,
+                        },
+                    )
+                    .await;
+                return;
+            }
+            Err(error) => {
+                tracing::error!(%error, "recovery request failed");
+                return;
+            }
         };
         tracing::Span::current().record("user_id", tracing::field::display(user.id));
 
-        let url = match self.registration.issue_link(&user).await? {
-            Issued::Link(url) => url,
-            Issued::Refused(refusal) => {
+        let url = match self.registration.issue_link(&user).await {
+            Ok(Issued::Link(url)) => url,
+            Ok(Issued::Refused(refusal)) => {
                 let reason = match refusal {
                     // Delete disables a user before removing them, so one gone by now is
                     // refused as disabled.
@@ -150,18 +170,13 @@ impl RecoveryManager {
                         },
                     )
                     .await;
-                return Ok(());
+                return;
+            }
+            Err(error) => {
+                tracing::error!(%error, "recovery request failed");
+                return;
             }
         };
-        self.mailer
-            .send_best_effort(&user, "recovery link", |templates| {
-                templates.recovery_email(&user, &url)
-            })
-            .await;
-        self.notices
-            .send(&user, SecurityNotice::RecoveryRequested)
-            .await;
-
         self.audit
             .emit(
                 &context,
@@ -170,7 +185,14 @@ impl RecoveryManager {
                 },
             )
             .await;
-        Ok(())
+        self.mailer
+            .send_best_effort(&user, "recovery link", |templates| {
+                templates.recovery_email(&user, &url)
+            })
+            .await;
+        self.notices
+            .send(&user, SecurityNotice::RecoveryRequested)
+            .await;
     }
 
     #[tracing::instrument(

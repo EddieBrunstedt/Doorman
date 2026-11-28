@@ -44,4 +44,8 @@ impl AuthState {
     pub fn operator(&self) -> &OperatorManager {
         &self.core.operator
     }
+
+    pub async fn drain(&self) {
+        self.core.drain().await;
+    }
 }

@@ -13,7 +13,7 @@ description = "Core authentication primitives for the doorman library: storage t
 
 [features]
 default = []
-file-email = ["dep:tokio", "tokio/fs", "tokio/io-util"]
+file-email = ["tokio/fs", "tokio/io-util"]
 
 [dependencies]
 async-trait.workspace = true
@@ -26,7 +26,7 @@ serde_json.workspace = true
 sha2.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true
 url.workspace = true
 uuid.workspace = true

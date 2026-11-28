@@ -111,6 +111,7 @@ async fn signup_login_recovery_round_trip() {
         .await
         .expect("signup request");
     assert_eq!(request.status(), StatusCode::NO_CONTENT);
+    auth.drain().await;
 
     let signup_token = {
         let sent = email.sent();
@@ -198,6 +199,7 @@ async fn signup_login_recovery_round_trip() {
         .await
         .expect("recovery request");
     assert_eq!(request.status(), StatusCode::NO_CONTENT);
+    auth.drain().await;
 
     let recovery_token = {
         let sent = email.sent();

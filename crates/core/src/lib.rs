@@ -10,6 +10,7 @@
 pub mod assembly;
 mod assertion;
 pub mod audit;
+pub mod background;
 mod challenge;
 pub mod client_ip;
 pub mod clock;

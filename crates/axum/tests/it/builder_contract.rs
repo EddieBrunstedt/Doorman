@@ -82,6 +82,7 @@ async fn service_drives_the_managers_the_core_assembled() {
         .request_signup("wire@example.com", None, request_context())
         .await
         .expect("request signup");
+    auth.drain().await;
     assert_eq!(
         email.sent().len(),
         1,

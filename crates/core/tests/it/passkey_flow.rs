@@ -1190,6 +1190,7 @@ async fn removing_a_passkey_ends_the_sessions_it_started() {
         .request_recovery("alice@example.com", request_context())
         .await
         .expect("request");
+    h.drain().await;
     let link = h
         .email
         .sent()

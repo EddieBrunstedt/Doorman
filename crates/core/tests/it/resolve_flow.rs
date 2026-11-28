@@ -418,6 +418,7 @@ async fn ready_to_finish(h: &Harness, issuer: Issuer, email: &str) -> (UserId, F
                     .request_signup(email, None, request_context())
                     .await
                     .expect("request signup");
+                h.drain().await;
                 (SIGNUP_URL, "Finish signing up")
             } else {
                 provision_user(h, email).await;
@@ -425,6 +426,7 @@ async fn ready_to_finish(h: &Harness, issuer: Issuer, email: &str) -> (UserId, F
                     .request_recovery(email, request_context())
                     .await
                     .expect("request recovery");
+                h.drain().await;
                 (RECOVERY_URL, "Recover access with a new passkey")
             };
             let link = h

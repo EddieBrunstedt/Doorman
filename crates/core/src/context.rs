@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::audit::AuditDispatch;
+use crate::background::BackgroundTasks;
 use crate::clock::Clock;
 use crate::email::Mailer;
 use crate::metrics::{MetricSink, NoopMetricSink};
@@ -13,6 +14,7 @@ use crate::storage::{EmailLinkStore, PasskeyChallengeStore, PasskeyStore, Storag
 pub(crate) struct CoreDeps {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) audit: AuditDispatch,
+    pub(crate) background: BackgroundTasks,
     pub(crate) mailer: Mailer,
     pub(crate) notices: SecurityNotices,
     pub(crate) rate_limits: RateLimitEnforcer,
@@ -32,6 +34,7 @@ impl CoreDeps {
     pub(crate) fn new(
         clock: Arc<dyn Clock>,
         audit: AuditDispatch,
+        background: BackgroundTasks,
         mailer: Mailer,
         notices: SecurityNotices,
         rate_limits: RateLimitEnforcer,
@@ -41,6 +44,7 @@ impl CoreDeps {
         Self {
             clock,
             audit,
+            background,
             mailer,
             notices,
             rate_limits,

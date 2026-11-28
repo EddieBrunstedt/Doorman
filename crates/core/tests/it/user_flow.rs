@@ -215,17 +215,18 @@ async fn signup_losing_the_race_to_an_email_change_succeeds_silently() {
         .expect("request email change");
     let token = last_email_change_token(&h);
 
-    let release = h.user_store.hold_user_creates(1);
+    let held = h.user_store.hold_next_user_create();
     let (signed_up, confirmed) = within_deadline(async {
-        tokio::join!(
-            h.signup
-                .request_signup("wanted@example.com", None, request_context()),
-            async {
-                let confirmed = h.user.confirm_email_change(&token, request_context()).await;
-                release.wait().await;
-                confirmed
-            },
-        )
+        let signed_up = h
+            .signup
+            .request_signup("wanted@example.com", None, request_context())
+            .await;
+        // Wait until the background signup task has passed `find_by_email` and is about to create.
+        held.wait().await;
+        let confirmed = h.user.confirm_email_change(&token, request_context()).await;
+        held.wait().await;
+        h.drain().await;
+        (signed_up, confirmed)
     })
     .await;
 

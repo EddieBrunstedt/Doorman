@@ -17,7 +17,7 @@ use doorman_core::storage::{PasskeyStore, User, UserStore};
 use doorman_test_support::{lifetime, request_context};
 
 use crate::common::{
-    Harness, RECOVERY_URL, authenticator, kinds, last_email_change_token, make_user,
+    Harness, NeverDelivers, RECOVERY_URL, authenticator, kinds, last_email_change_token, make_user,
     passkey_config, passkey_count, provision_user, register_passkey, session_count, session_for,
     token_from_email,
 };
@@ -32,6 +32,7 @@ async fn request_for_registered_email_sends_link_and_notice() {
         .request_recovery("Alice@Example.com", request_context())
         .await
         .expect("recovery request");
+    h.drain().await;
 
     let new = &h.email.sent()[mail_before..];
     assert_eq!(new.len(), 2, "link + notice queued");
@@ -80,6 +81,7 @@ async fn request_for_unknown_email_sends_nothing_but_audits() {
         .request_recovery("ghost@example.com", request_context())
         .await
         .expect("silent ok");
+    h.drain().await;
 
     assert!(h.email.sent().is_empty(), "no link sent for unknown email");
     let events = kinds(&h.audit.events());
@@ -104,6 +106,7 @@ async fn request_before_signup_finished_sends_nothing_but_audits() {
         .request_signup("alice@example.com", None, request_context())
         .await
         .expect("signup request");
+    h.drain().await;
     let user = h
         .users
         .find_user_by_email("alice@example.com")
@@ -116,6 +119,7 @@ async fn request_before_signup_finished_sends_nothing_but_audits() {
         .request_recovery("alice@example.com", request_context())
         .await
         .expect("silent ok before signup finished");
+    h.drain().await;
 
     assert_eq!(
         h.email.sent().len(),
@@ -139,6 +143,7 @@ async fn recovery_started_before_an_email_change_cannot_finish() {
         .request_recovery("old@example.com", request_context())
         .await
         .expect("request recovery");
+    h.drain().await;
     let link = h
         .email
         .sent()
@@ -203,6 +208,7 @@ async fn finish_sends_only_the_recovery_completed_notice() {
         .request_recovery("alice@example.com", request_context())
         .await
         .expect("request");
+    h.drain().await;
     let link = h
         .email
         .sent()
@@ -248,6 +254,7 @@ async fn notice_send_failure_does_not_undo_successful_finish() {
         .request_recovery("alice@example.com", request_context())
         .await
         .expect("request");
+    h.drain().await;
     let link = h
         .email
         .sent()
@@ -315,6 +322,7 @@ async fn recovery_request_invalidates_prior_recovery_token() {
         .request_recovery("alice@example.com", request_context())
         .await
         .expect("first");
+    h.drain().await;
     let first_link = h
         .email
         .sent()
@@ -328,6 +336,7 @@ async fn recovery_request_invalidates_prior_recovery_token() {
         .request_recovery("alice@example.com", request_context())
         .await
         .expect("second");
+    h.drain().await;
 
     let err = h
         .recovery
@@ -350,6 +359,7 @@ async fn request_response_shape_is_identical_known_unknown_and_on_send_failure()
         .request_recovery("known@example.com", request_context())
         .await
         .expect("known Ok");
+    h.drain().await;
 
     let first_link = h
         .email
@@ -369,6 +379,7 @@ async fn request_response_shape_is_identical_known_unknown_and_on_send_failure()
         .request_recovery("ghost@example.com", request_context())
         .await
         .expect("unknown Ok despite send failures");
+    h.drain().await;
 
     let bounced_link = h
         .email
@@ -432,6 +443,7 @@ async fn recovery_cool_down_runs_from_the_later_of_redeem_and_finish() {
             .request_recovery("alice@example.com", request_context())
             .await
             .expect("request");
+        h.drain().await;
         let link = h
             .email
             .sent()
@@ -493,6 +505,7 @@ async fn recovery_created_passkey_login_inherits_active_cool_down() {
         .request_recovery("alice@example.com", request_context())
         .await
         .expect("request");
+    h.drain().await;
     let link = h
         .email
         .sent()
@@ -556,6 +569,7 @@ async fn pre_existing_passkey_login_stays_outside_recovery_cool_down() {
         .request_recovery("alice@example.com", request_context())
         .await
         .expect("request");
+    h.drain().await;
     let link = h
         .email
         .sent()
@@ -614,6 +628,7 @@ async fn recovery_created_passkey_login_after_cool_down_carries_no_cool_down() {
         .request_recovery("alice@example.com", request_context())
         .await
         .expect("request");
+    h.drain().await;
     let link = h
         .email
         .sent()
@@ -764,6 +779,7 @@ async fn drive_recovery_finish(
         .request_recovery(email, request_context())
         .await
         .expect("request");
+    h.drain().await;
     let link = h
         .email
         .sent()
@@ -837,6 +853,7 @@ async fn custom_emails_override_recovery_subjects_and_html() {
         .request_recovery("user@example.com", request_context())
         .await
         .expect("request");
+    h.drain().await;
 
     let new = &h.email.sent()[mail_before..];
     assert_eq!(new.len(), 2);
@@ -875,6 +892,7 @@ async fn recovery_succeeds_when_at_passkey_cap() {
         .request_recovery("alice@example.com", request_context())
         .await
         .expect("request");
+    h.drain().await;
     let link = h
         .email
         .sent()
@@ -972,5 +990,31 @@ async fn ordinary_registration_still_rejected_at_cap() {
         passkey_count(&h, user.id).await,
         u64::from(CAP),
         "no passkey added past the cap",
+    );
+}
+
+#[tokio::test]
+async fn a_recovery_request_answers_as_fast_for_a_user_as_for_nobody() {
+    let h = Harness::builder()
+        .email_sender(Arc::new(NeverDelivers))
+        .build();
+    make_user(&h, "alice@example.com").await;
+
+    let answered = |email: &'static str| {
+        let recovery = h.recovery.clone();
+        async move {
+            tokio::time::timeout(
+                Duration::from_millis(500),
+                recovery.request_recovery(email, request_context()),
+            )
+            .await
+            .is_ok()
+        }
+    };
+
+    assert!(answered("nobody@example.com").await);
+    assert!(
+        answered("alice@example.com").await,
+        "the answer for an existing user waits on the email sender, and the answer for nobody doesn't",
     );
 }

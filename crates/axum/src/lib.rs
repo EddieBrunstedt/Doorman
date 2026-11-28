@@ -63,4 +63,8 @@ impl AuthService {
     pub fn state(&self) -> &AuthState {
         &self.state
     }
+
+    pub async fn drain(&self) {
+        self.state.drain().await;
+    }
 }

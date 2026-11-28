@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::audit::{AuditDispatch, AuditEventKind, SignupFailureReason};
+use crate::background::BackgroundTasks;
 use crate::context::CoreDeps;
 use crate::email::{EmailAddress, Mailer};
 use crate::email_link::{Issued, LinkTemplate};
@@ -72,6 +73,7 @@ impl Default for SignupConfig {
 pub struct SignupManager {
     records: UserRecords,
     registration: EmailLinkRegistration,
+    background: BackgroundTasks,
     mailer: Mailer,
     rate_limits: RateLimitEnforcer,
     audit: AuditDispatch,
@@ -94,6 +96,7 @@ impl SignupManager {
                 template,
                 config.token_lifetime,
             ),
+            background: deps.background.clone(),
             mailer: deps.mailer.clone(),
             rate_limits: deps.rate_limits.clone(),
             audit: deps.audit.clone(),
@@ -125,10 +128,11 @@ impl SignupManager {
         {
             SignupDecision::Allow => {}
             SignupDecision::DenySilently => {
-                self.audit
-                    .emit(&context, AuditEventKind::SignupDenied)
-                    .await;
-                tracing::info!(outcome = "denied_silent", "signup request denied");
+                let audit = self.audit.clone();
+                self.background.dispatch("signup_denied", async move {
+                    audit.emit(&context, AuditEventKind::SignupDenied).await;
+                    tracing::info!(outcome = "denied_silent", "signup request denied");
+                })?;
                 return Ok(());
             }
             SignupDecision::Deny { reason } => {
@@ -140,14 +144,29 @@ impl SignupManager {
             }
         }
 
-        let Some(user) = self.find_or_create(&address).await? else {
-            return Ok(());
+        // User lookup, link write and mail delivery all vary with whether the address already has
+        // a user, so they run off the request path.
+        let manager = self.clone();
+        self.background.dispatch("signup_request", async move {
+            manager.complete_request(address, context).await;
+        })?;
+        Ok(())
+    }
+
+    async fn complete_request(self, address: EmailAddress, context: SessionContext) {
+        let user = match self.find_or_create(&address).await {
+            Ok(Some(user)) => user,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::error!(%error, "signup request failed");
+                return;
+            }
         };
         tracing::Span::current().record("user_id", tracing::field::display(user.id));
 
-        let url = match self.registration.issue_link(&user).await? {
-            Issued::Link(url) => url,
-            Issued::Refused(refusal) => {
+        let url = match self.registration.issue_link(&user).await {
+            Ok(Issued::Link(url)) => url,
+            Ok(Issued::Refused(refusal)) => {
                 let reason = match refusal {
                     // Delete disables a user before removing them, so one gone by now is
                     // refused as disabled.
@@ -166,12 +185,25 @@ impl SignupManager {
                     )
                     .await;
                 tracing::info!(outcome = "refused", reason = ?reason, "signup request (silent)");
-                return Ok(());
+                return;
+            }
+            Err(error) => {
+                tracing::error!(%error, "signup request failed");
+                return;
             }
         };
-        self.send_link(&user, &url, &context).await;
+        self.audit
+            .emit(
+                &context,
+                AuditEventKind::SignupRequested { user_id: user.id },
+            )
+            .await;
+        self.mailer
+            .send_best_effort(&user, "signup link", |templates| {
+                templates.signup_email(&user, &url)
+            })
+            .await;
         tracing::info!(outcome = "sent", "signup email sent");
-        Ok(())
     }
 
     // `None` when a concurrent request created the user and it was gone again by the time this one
@@ -185,20 +217,6 @@ impl SignupManager {
             Some(user) => Ok(Some(user)),
             None => records.find_by_email(address).await,
         }
-    }
-
-    async fn send_link(&self, user: &User, url: &str, context: &SessionContext) {
-        self.mailer
-            .send_best_effort(user, "signup link", |templates| {
-                templates.signup_email(user, url)
-            })
-            .await;
-        self.audit
-            .emit(
-                context,
-                AuditEventKind::SignupRequested { user_id: user.id },
-            )
-            .await;
     }
 
     #[tracing::instrument(
