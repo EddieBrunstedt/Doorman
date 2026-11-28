@@ -55,6 +55,7 @@ async fn seed(stores: &ExpiringStores, tag: &str, expires_at: DateTime<Utc>) -> 
             purpose: EmailLinkPurpose::Recovery,
             owner_email: None,
             new_email: None,
+            session_id: None,
             created_at,
             expires_at,
         })

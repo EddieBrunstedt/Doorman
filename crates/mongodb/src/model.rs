@@ -250,6 +250,9 @@ pub(crate) fn email_link_to_doc(token: &EmailLink) -> Document {
     if let Some(email) = &token.new_email {
         doc.insert("new_email", email.clone());
     }
+    if let Some(session_id) = token.session_id {
+        doc.insert("session_id", session_id_str(session_id));
+    }
     doc
 }
 
@@ -260,6 +263,7 @@ pub(crate) fn email_link_from_doc(doc: &Document) -> StorageResult<EmailLink> {
         purpose: purpose_from_str(&get_str(doc, "purpose")?)?,
         owner_email: get_opt_str(doc, "owner_email")?,
         new_email: get_opt_str(doc, "new_email")?,
+        session_id: get_opt_uuid(doc, "session_id")?.map(SessionId),
         created_at: get_dt(doc, "created_at")?,
         expires_at: get_dt(doc, "expires_at")?,
     })

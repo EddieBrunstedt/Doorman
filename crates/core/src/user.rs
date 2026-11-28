@@ -73,7 +73,11 @@ impl UserManager {
         }
 
         let user = self.records.find(session.user_id).await?;
-        let url = match self.link.issue(&user, Some(&address)).await? {
+        let url = match self
+            .link
+            .issue(&user, Some(&address), Some(session.id))
+            .await?
+        {
             Issued::Link(url) => url,
             Issued::Refused(OwnerRefusal::UserDisabled) => {
                 tracing::warn!(outcome = "user_disabled", "email change rejected");
@@ -118,10 +122,10 @@ impl UserManager {
         token: &str,
         context: SessionContext,
     ) -> Result<EmailChangeOutcome> {
-        let (user, new_email) = self.link.redeem(token, &context).await?;
+        let (previous_user, new_email) = self.link.redeem(token, &context).await?;
         let new_email = new_email
             .ok_or_else(|| Error::Internal("email-change link carries no new email".to_string()))?;
-        let user_id = user.id;
+        let user_id = previous_user.id;
 
         let user = match self.records.change_email(user_id, &new_email).await {
             Ok(user) => user,
@@ -134,6 +138,16 @@ impl UserManager {
         let passkey_count = self.records.count_passkeys(user_id).await?;
         self.audit
             .emit(&context, AuditEventKind::EmailChangeCompleted { user_id })
+            .await;
+        // Sent to the old address so the user learns that recovery and future notices now go
+        // elsewhere.
+        self.notices
+            .send(
+                &previous_user,
+                SecurityNotice::EmailChangeCompleted {
+                    new_email: new_email.as_str(),
+                },
+            )
             .await;
         Ok(EmailChangeOutcome {
             user,

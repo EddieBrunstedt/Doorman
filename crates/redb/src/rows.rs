@@ -247,6 +247,7 @@ pub(crate) struct EmailLinkRow {
     purpose: String,
     owner_email: Option<String>,
     new_email: Option<String>,
+    session_id: Option<Uuid>,
     created_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
 }
@@ -261,6 +262,7 @@ impl Stored for EmailLink {
             purpose,
             owner_email,
             new_email,
+            session_id,
             created_at,
             expires_at,
         } = self;
@@ -270,6 +272,7 @@ impl Stored for EmailLink {
             purpose: purpose_to_str(*purpose).to_owned(),
             owner_email: owner_email.clone(),
             new_email: new_email.clone(),
+            session_id: session_id.map(|id| id.0),
             created_at: *created_at,
             expires_at: *expires_at,
         }
@@ -282,6 +285,7 @@ impl Stored for EmailLink {
             purpose: purpose_from_str(&row.purpose)?,
             owner_email: row.owner_email,
             new_email: row.new_email,
+            session_id: row.session_id.map(SessionId),
             created_at: row.created_at,
             expires_at: row.expires_at,
         })
@@ -587,6 +591,7 @@ mod tests {
                 "purpose": "email_change",
                 "owner_email": "old@example.com",
                 "new_email": "new@example.com",
+                "session_id": SESSION_ID,
                 "created_at": CREATED,
                 "expires_at": EXPIRES,
             }),
@@ -596,6 +601,7 @@ mod tests {
                 purpose: EmailLinkPurpose::EmailChange,
                 owner_email: Some("old@example.com".to_owned()),
                 new_email: Some("new@example.com".to_owned()),
+                session_id: Some(SessionId(uuid(SESSION_ID))),
                 created_at: at(CREATED),
                 expires_at: at(EXPIRES),
             },

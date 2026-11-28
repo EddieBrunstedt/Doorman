@@ -341,6 +341,7 @@ pub enum RedemptionFailureReason {
     Unknown,
     WrongPurpose,
     WrongSession,
+    SessionEnded,
     Expired,
     Malformed,
     UserNotFound,

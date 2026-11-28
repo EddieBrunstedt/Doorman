@@ -1,15 +1,17 @@
+use std::time::Duration;
+
 use doorman_core::Error;
 use doorman_core::audit::{AuditEventKind, RedemptionFailureReason, SecretKind};
 use doorman_core::clock::Clock;
 use doorman_core::destructive::DestructiveAction;
-use doorman_core::session::hash_token;
+use doorman_core::session::{SessionConfig, SessionExpiry, hash_token};
 use doorman_core::storage::{PasskeyChallengeStore, UserStatus, UserStore};
-use doorman_test_support::request_context;
+use doorman_test_support::{lifetime, request_context};
 
 use crate::common::{
     Harness, USER_URL, assert_last_redemption_unknown, authenticator, kinds,
-    last_email_change_token, make_user, passkey_count, provision_user, session_count, session_for,
-    session_in_cool_down_for, token_from_email, within_deadline,
+    last_email_change_token, logged_in_user, make_user, operator, passkey_count, provision_user,
+    session_count, session_for, session_in_cool_down_for, token_from_email, within_deadline,
 };
 
 #[tokio::test]
@@ -61,12 +63,33 @@ async fn email_change_happy_path() {
     assert_eq!(pre.email.as_deref(), Some("old@example.com"));
 
     let token = token_from_email(&confirmation.body_text, USER_URL);
+    let mail_before_confirm = h.email.sent().len();
     let updated = h
         .user
         .confirm_email_change(&token, request_context())
         .await
         .expect("confirm email change");
     assert_eq!(updated.user.email.as_deref(), Some("new@example.com"));
+
+    let sent_after_confirm = h.email.sent();
+    let completion_mail = &sent_after_confirm[mail_before_confirm..];
+    assert_eq!(
+        completion_mail.len(),
+        1,
+        "only the old-address completion notice is sent on confirm",
+    );
+    assert_eq!(
+        completion_mail[0].to, "old@example.com",
+        "completion notice goes to the old address",
+    );
+    assert_eq!(
+        completion_mail[0].subject,
+        "Security notice: email change completed",
+    );
+    assert!(
+        completion_mail[0].body_text.contains("new@example.com"),
+        "completion notice names the new address",
+    );
 
     let stored = h
         .users
@@ -570,4 +593,260 @@ async fn registration_challenge_outliving_its_user_is_refused() {
             reason: RedemptionFailureReason::UserNotFound,
         }],
     );
+}
+
+#[derive(Debug, Clone, Copy)]
+enum SessionEnd {
+    RevokeAnotherSession,
+    RevokeOtherSessions,
+    LogOutEverywhere,
+    LogOut,
+    RemovePasskey,
+    OperatorRevokeSession,
+    OperatorRevokeAllSessions,
+    Expired,
+}
+
+#[tokio::test]
+async fn ending_a_session_cancels_the_email_change_it_asked_for() {
+    let cases = [
+        SessionEnd::RevokeAnotherSession,
+        SessionEnd::RevokeOtherSessions,
+        SessionEnd::LogOutEverywhere,
+        SessionEnd::LogOut,
+        SessionEnd::RemovePasskey,
+        SessionEnd::OperatorRevokeSession,
+        SessionEnd::OperatorRevokeAllSessions,
+        SessionEnd::Expired,
+    ];
+
+    for end in cases {
+        let h = Harness::builder()
+            .session_config(SessionConfig {
+                expiry: SessionExpiry::absolute(lifetime(Duration::from_secs(60 * 5))),
+                ..SessionConfig::default()
+            })
+            .build();
+        let mut victim = logged_in_user(&h, "alice@example.com").await;
+        let stolen = victim.session.session.clone();
+        let own = victim.log_in_again(&h).await.session;
+
+        h.session_manager
+            .perform(
+                &stolen,
+                DestructiveAction::RequestEmailChange {
+                    new_email: "elsewhere@example.net".into(),
+                },
+                None,
+                request_context(),
+            )
+            .await
+            .expect("request email change");
+        let link = last_email_change_token(&h);
+
+        match end {
+            SessionEnd::RevokeAnotherSession => {
+                h.session_manager
+                    .perform(
+                        &own,
+                        DestructiveAction::RevokeAnotherSession { id: stolen.id },
+                        None,
+                        request_context(),
+                    )
+                    .await
+                    .expect("revoke another session");
+            }
+            SessionEnd::RevokeOtherSessions => {
+                h.session_manager
+                    .perform(
+                        &own,
+                        DestructiveAction::RevokeOtherSessions,
+                        None,
+                        request_context(),
+                    )
+                    .await
+                    .expect("revoke other sessions");
+            }
+            SessionEnd::LogOutEverywhere => {
+                h.session_manager
+                    .perform(
+                        &own,
+                        DestructiveAction::LogOutEverywhere,
+                        None,
+                        request_context(),
+                    )
+                    .await
+                    .expect("log out everywhere");
+            }
+            SessionEnd::LogOut => {
+                h.session_manager
+                    .log_out(&stolen, request_context())
+                    .await
+                    .expect("log out");
+            }
+            SessionEnd::RemovePasskey => {
+                h.session_manager
+                    .perform(
+                        &own,
+                        DestructiveAction::RemovePasskey {
+                            credential_id: victim.credential_id.clone(),
+                        },
+                        None,
+                        request_context(),
+                    )
+                    .await
+                    .expect("remove passkey");
+            }
+            SessionEnd::OperatorRevokeSession => {
+                h.operator
+                    .revoke_session(victim.user.id, stolen.id, operator())
+                    .await
+                    .expect("operator revoke session");
+            }
+            SessionEnd::OperatorRevokeAllSessions => {
+                h.operator
+                    .revoke_all_sessions(victim.user.id, operator())
+                    .await
+                    .expect("operator revoke all sessions");
+            }
+            SessionEnd::Expired => {
+                // Past the 5-minute session lifetime, still inside the 15-minute link lifetime.
+                h.clock.advance(chrono::Duration::minutes(6));
+            }
+        }
+
+        let mail_before = h.email.sent().len();
+        let audited_before = h.audit.events().len();
+
+        let err = h
+            .user
+            .confirm_email_change(&link, request_context())
+            .await
+            .expect_err("an email change must not outlive its requesting session");
+        assert!(matches!(err, Error::InvalidEmailLink), "{end:?}: {err:?}");
+
+        let stored = h
+            .users
+            .find_user_by_id(victim.user.id)
+            .await
+            .expect("find user")
+            .expect("user present");
+        assert_eq!(
+            stored.email.as_deref(),
+            Some("alice@example.com"),
+            "{end:?}: email is unchanged",
+        );
+        assert_eq!(
+            h.email.sent().len(),
+            mail_before,
+            "{end:?}: no email is sent when confirmation is refused",
+        );
+        assert_eq!(
+            kinds(&h.audit.events()[audited_before..]),
+            vec![AuditEventKind::RedemptionFailed {
+                user_id: Some(victim.user.id),
+                secret: SecretKind::EmailChangeLink,
+                reason: RedemptionFailureReason::SessionEnded,
+            }],
+            "{end:?}: refusal is audited as session ended",
+        );
+    }
+}
+
+#[tokio::test]
+async fn revoking_another_session_leaves_the_requesting_sessions_email_change_live() {
+    let h = Harness::fresh();
+    let mut alice = logged_in_user(&h, "alice@example.com").await;
+    let own = alice.session.session.clone();
+    let stale = alice.log_in_again(&h).await.session;
+
+    h.session_manager
+        .perform(
+            &own,
+            DestructiveAction::RequestEmailChange {
+                new_email: "alice-new@example.com".into(),
+            },
+            None,
+            request_context(),
+        )
+        .await
+        .expect("request email change");
+    let link = last_email_change_token(&h);
+
+    h.session_manager
+        .perform(
+            &own,
+            DestructiveAction::RevokeAnotherSession { id: stale.id },
+            None,
+            request_context(),
+        )
+        .await
+        .expect("revoke unrelated session");
+
+    let mail_before = h.email.sent().len();
+    let outcome = h
+        .user
+        .confirm_email_change(&link, request_context())
+        .await
+        .expect("requesting session is still live");
+    assert_eq!(outcome.user.email.as_deref(), Some("alice-new@example.com"));
+    let notice = &h.email.sent()[mail_before..];
+    assert_eq!(notice.len(), 1);
+    assert_eq!(notice[0].to, "alice@example.com");
+    assert_eq!(notice[0].subject, "Security notice: email change completed");
+}
+
+#[tokio::test]
+async fn an_email_change_requested_while_its_session_is_revoked_cannot_confirm() {
+    let h = Harness::fresh();
+    let mut alice = logged_in_user(&h, "alice@example.com").await;
+    let stolen = alice.session.session.clone();
+    let own = alice.log_in_again(&h).await.session;
+
+    let held = h.email_link_store.hold_next_link_write();
+    let other = h.another_process();
+    let (requested, revoked) = within_deadline(async {
+        tokio::join!(
+            h.session_manager.perform(
+                &stolen,
+                DestructiveAction::RequestEmailChange {
+                    new_email: "elsewhere@example.net".into(),
+                },
+                None,
+                request_context(),
+            ),
+            async {
+                held.wait().await;
+                let revoked = other
+                    .sessions
+                    .perform(
+                        &own,
+                        DestructiveAction::RevokeAnotherSession { id: stolen.id },
+                        None,
+                        request_context(),
+                    )
+                    .await;
+                held.wait().await;
+                revoked
+            },
+        )
+    })
+    .await;
+    requested.expect("request finished writing its link");
+    revoked.expect("session revoked concurrently");
+
+    let link = last_email_change_token(&h);
+    let err = h
+        .user
+        .confirm_email_change(&link, request_context())
+        .await
+        .expect_err("revoked session's link cannot confirm");
+    assert!(matches!(err, Error::InvalidEmailLink), "got {err:?}");
+    let stored = h
+        .users
+        .find_user_by_id(alice.user.id)
+        .await
+        .expect("find user")
+        .expect("user present");
+    assert_eq!(stored.email.as_deref(), Some("alice@example.com"));
 }

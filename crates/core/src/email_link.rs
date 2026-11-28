@@ -1,14 +1,17 @@
 use std::sync::Arc;
 
-use crate::audit::Actor;
+use crate::audit::{Actor, RedemptionFailureReason};
 use crate::clock::Clock;
 use crate::context::CoreDeps;
 use crate::email::EmailAddress;
 use crate::error::{Error, Result};
 use crate::lifetime::Lifetime;
-use crate::redeem::{OwnedSecret, Redeemer};
+use crate::redeem::{OwnedSecret, Redeemer, SingleUseSecret};
 use crate::session::SessionContext;
-use crate::storage::{EmailLink, EmailLinkPurpose, EmailLinkStore, TokenHash, User, UserId};
+use crate::session_records::SessionRecords;
+use crate::storage::{
+    EmailLink, EmailLinkPurpose, EmailLinkStore, SessionId, TokenHash, User, UserId,
+};
 use crate::token::{generate_token, hash_token};
 use crate::user_records::{OwnerRefusal, UserRecords, owner_refusal};
 
@@ -68,6 +71,7 @@ pub(crate) struct EmailLinks {
     template: LinkTemplate,
     lifetime: Lifetime,
     links: Arc<dyn EmailLinkStore>,
+    sessions: SessionRecords,
     records: UserRecords,
     redeemer: Redeemer,
     clock: Arc<dyn Clock>,
@@ -85,6 +89,7 @@ impl EmailLinks {
             template,
             lifetime,
             links: deps.email_links.clone(),
+            sessions: deps.sessions.clone(),
             records: UserRecords::new(deps),
             redeemer: Redeemer::from_deps(deps),
             clock: deps.clock.clone(),
@@ -95,6 +100,7 @@ impl EmailLinks {
         &self,
         owner: &User,
         new_email: Option<&EmailAddress>,
+        session_id: Option<SessionId>,
     ) -> Result<Issued> {
         // Redemption checks the owner again, since they can change once the link is out; this
         // check only keeps a link that could never redeem from being written.
@@ -111,6 +117,7 @@ impl EmailLinks {
                 purpose: self.purpose,
                 owner_email: owner.email.clone(),
                 new_email: new_email.map(|address| address.as_str().to_owned()),
+                session_id,
                 created_at: now,
                 expires_at,
             })
@@ -137,11 +144,27 @@ impl EmailLinks {
         context: &SessionContext,
     ) -> Result<(User, Option<EmailAddress>)> {
         let taken = self.links.redeem_link(&hash_token(token)).await?;
-        let (user, new_email) = self
+        let actor = Actor::from(context);
+        let (user, (new_email, session_id)) = self
             .redeemer
-            .check_owned(taken, self.purpose, carried_email, &Actor::from(context))
+            .check_owned(taken, self.purpose, carried_payload, &actor)
             .await?;
         tracing::Span::current().record("user_id", tracing::field::display(user.id));
+        // An email-change link outlives neither the revocation nor the expiry of the session
+        // that requested it.
+        if let Some(session_id) = session_id
+            && !self.sessions.is_live(user.id, session_id).await?
+        {
+            return Err(self
+                .redeemer
+                .refuse(
+                    EmailLink::secret(self.purpose),
+                    Some(user.id),
+                    RedemptionFailureReason::SessionEnded,
+                    &actor,
+                )
+                .await);
+        }
         Ok((user, new_email))
     }
 
@@ -158,12 +181,20 @@ impl EmailLinks {
     }
 }
 
-// Only an email-change link carries an address: the one the user is changing to.
-fn carried_email(link: EmailLink) -> Result<Option<EmailAddress>> {
-    match (link.purpose, link.new_email) {
-        (EmailLinkPurpose::EmailChange, None) => Err(Error::Internal(
-            "email-change link carries no new email".to_string(),
-        )),
-        (_, new_email) => new_email.as_deref().map(EmailAddress::parse).transpose(),
+// Only an email-change link carries the target address and the requesting session.
+fn carried_payload(link: EmailLink) -> Result<(Option<EmailAddress>, Option<SessionId>)> {
+    let new_email = match (link.purpose, link.new_email) {
+        (EmailLinkPurpose::EmailChange, None) => {
+            return Err(Error::Internal(
+                "email-change link carries no new email".to_string(),
+            ));
+        }
+        (_, new_email) => new_email.as_deref().map(EmailAddress::parse).transpose()?,
+    };
+    if link.purpose == EmailLinkPurpose::EmailChange && link.session_id.is_none() {
+        return Err(Error::Internal(
+            "email-change link carries no session".to_string(),
+        ));
     }
+    Ok((new_email, link.session_id))
 }

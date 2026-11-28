@@ -146,6 +146,7 @@ pub fn link(user_id: UserId, token: &str) -> EmailLink {
         purpose: EmailLinkPurpose::Signup,
         owner_email: None,
         new_email: None,
+        session_id: None,
         created_at: Utc::now(),
         expires_at: Utc::now() + Duration::hours(1),
     }

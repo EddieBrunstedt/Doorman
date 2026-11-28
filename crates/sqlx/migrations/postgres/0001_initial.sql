@@ -31,6 +31,7 @@ CREATE TABLE email_links (
     user_id BYTEA NOT NULL,
     owner_email TEXT,
     new_email TEXT,
+    session_id BYTEA,
     created_at TIMESTAMPTZ NOT NULL,
     expires_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (user_id, purpose)

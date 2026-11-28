@@ -59,6 +59,7 @@ pub(crate) fn link(raw: &str, user_id: UserId, purpose: EmailLinkPurpose) -> Ema
         purpose,
         owner_email: Some(format!("{raw}@example.com")),
         new_email: None,
+        session_id: None,
         created_at: present(),
         expires_at: days(365),
     }

@@ -32,6 +32,7 @@ CREATE TABLE email_links (
     user_id BINARY(16) NOT NULL,
     owner_email VARCHAR(255),
     new_email VARCHAR(255),
+    session_id BINARY(16),
     created_at DATETIME(6) NOT NULL,
     expires_at DATETIME(6) NOT NULL,
     PRIMARY KEY (user_id, purpose)

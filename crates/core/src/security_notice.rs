@@ -45,6 +45,7 @@ pub(crate) enum SecurityNotice<'a> {
     RecoveryRequested,
     RecoveryCompleted,
     EmailChangeRequested { new_email: &'a str },
+    EmailChangeCompleted { new_email: &'a str },
     PasskeyRegistered { passkey_name: Option<&'a str> },
     PasskeyRemoved { passkey_name: Option<&'a str> },
     OtherSessionRevoked,
@@ -63,6 +64,7 @@ impl SecurityNotice<'_> {
             Self::RecoveryRequested
             | Self::RecoveryCompleted
             | Self::EmailChangeRequested { .. }
+            | Self::EmailChangeCompleted { .. }
             | Self::PasskeyRegistered { .. }
             | Self::PasskeyRemoved { .. }
             | Self::OtherSessionRevoked
@@ -75,6 +77,7 @@ impl SecurityNotice<'_> {
             Self::RecoveryRequested => "recovery requested notice",
             Self::RecoveryCompleted => "recovery completed notice",
             Self::EmailChangeRequested { .. } => "email change requested notice",
+            Self::EmailChangeCompleted { .. } => "email change completed notice",
             Self::PasskeyRegistered { .. } => "passkey registered notice",
             Self::PasskeyRemoved { .. } => "passkey removed notice",
             Self::OtherSessionRevoked => "other-session revoked notice",
@@ -91,6 +94,9 @@ impl SecurityNotice<'_> {
             Self::RecoveryCompleted => templates.recovery_completed_notice_email(user),
             Self::EmailChangeRequested { new_email } => {
                 templates.email_change_requested_notice_email(user, new_email)
+            }
+            Self::EmailChangeCompleted { new_email } => {
+                templates.email_change_completed_notice_email(user, new_email)
             }
             Self::PasskeyRegistered { passkey_name } => {
                 templates.passkey_registered_notice_email(user, passkey_name)

@@ -79,7 +79,7 @@ impl EmailLinkRegistration {
     }
 
     pub(crate) async fn issue_link(&self, owner: &User) -> Result<Issued> {
-        self.links.issue(owner, None).await
+        self.links.issue(owner, None, None).await
     }
 
     pub(crate) async fn redeem(

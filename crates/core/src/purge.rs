@@ -155,6 +155,7 @@ mod tests {
             purpose,
             owner_email: None,
             new_email: None,
+            session_id: None,
             created_at: now - chrono::Duration::hours(2),
             expires_at,
         };

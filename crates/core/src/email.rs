@@ -236,6 +236,22 @@ pub trait EmailTemplates: Send + Sync {
         }
     }
 
+    fn email_change_completed_notice_email(&self, _user: &User, new_email: &str) -> EmailContent {
+        EmailContent {
+            subject: "Security notice: email change completed".to_string(),
+            body_text: format!(
+                "Hello,\n\n\
+                 Your email address was just changed to {new_email}. Recovery and future \
+                 security notices will now go to that address. If this was you, no action is \
+                 needed.\n\n\
+                 If this was not you, log in with one of your passkeys immediately, change your \
+                 email address back, review your passkeys and sessions, and revoke anything you \
+                 do not recognise. Contact support if you cannot regain access.\n"
+            ),
+            body_html: None,
+        }
+    }
+
     fn passkey_registered_notice_email(
         &self,
         _user: &User,

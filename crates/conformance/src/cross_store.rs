@@ -38,6 +38,7 @@ pub(crate) async fn single_use_under_concurrency(stores: &ExpiringStores) {
             purpose: EmailLinkPurpose::Signup,
             owner_email: None,
             new_email: None,
+            session_id: None,
             created_at: now,
             expires_at: days(365),
         })
@@ -389,6 +390,7 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
         purpose: EmailLinkPurpose::Signup,
         owner_email: None,
         new_email: None,
+        session_id: None,
         created_at: now,
         expires_at: days(365),
     };

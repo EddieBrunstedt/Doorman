@@ -236,6 +236,12 @@ impl SessionRecords {
         })
     }
 
+    pub(crate) async fn is_live(&self, user_id: UserId, session_id: SessionId) -> Result<bool> {
+        let stored = self.sessions.find_session_by_id(session_id).await?;
+        let now = self.clock.now();
+        Ok(stored.is_some_and(|session| session.user_id == user_id && session.expires_at > now))
+    }
+
     async fn slide(&self, session: Session, now: DateTime<Utc>) -> Session {
         if !self.config.expiry.slide_due(session.last_used_at, now) {
             return session;

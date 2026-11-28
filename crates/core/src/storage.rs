@@ -385,6 +385,7 @@ pub struct EmailLink {
     pub purpose: EmailLinkPurpose,
     pub owner_email: Option<String>,
     pub new_email: Option<String>,
+    pub session_id: Option<SessionId>,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
 }

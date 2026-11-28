@@ -497,7 +497,7 @@ macro_rules! sqlx_stores {
                     pool: self.pool,
                     ph: $ph,
                     table: "email_links",
-                    cols: "token_hash, purpose, user_id, owner_email, new_email, created_at, expires_at",
+                    cols: "token_hash, purpose, user_id, owner_email, new_email, session_id, created_at, expires_at",
                     filter: "token_hash = ?",
                     binds: [$crate::common::token_hash_bytes(hash)],
                     map: row_to_email_link,
@@ -540,6 +540,12 @@ macro_rules! sqlx_stores {
             let hash_bytes: Vec<u8> = row.try_get("token_hash").map_err($crate::common::storage_err)?;
             let purpose_str: String = row.try_get("purpose").map_err($crate::common::storage_err)?;
             let user_id_bytes: Vec<u8> = row.try_get("user_id").map_err($crate::common::storage_err)?;
+            let session_id_bytes: Option<Vec<u8>> =
+                row.try_get("session_id").map_err($crate::common::storage_err)?;
+            let session_id = session_id_bytes
+                .map($crate::common::uuid_from_row)
+                .transpose()?
+                .map($crate::stores::__reexport::SessionId);
             Ok($crate::stores::__reexport::EmailLink {
                 token_hash: $crate::common::token_hash_from_bytes(&hash_bytes)?,
                 purpose: $crate::common::purpose_from_str(&purpose_str)?,
@@ -548,6 +554,7 @@ macro_rules! sqlx_stores {
                 ),
                 owner_email: row.try_get("owner_email").map_err($crate::common::storage_err)?,
                 new_email: row.try_get("new_email").map_err($crate::common::storage_err)?,
+                session_id,
                 created_at: row.try_get("created_at").map_err($crate::common::storage_err)?,
                 expires_at: row.try_get("expires_at").map_err($crate::common::storage_err)?,
             })
@@ -983,13 +990,17 @@ macro_rules! sqlx_replace_link {
         link: $link:expr $(,)?
     ) => {{
         let link = $link;
+        let session_id = link
+            .session_id
+            .map(|id| $crate::common::uuid_to_bytes(id.0));
         let sql = $ph(
-            "INSERT INTO email_links (token_hash, purpose, user_id, owner_email, new_email, created_at, expires_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
+            "INSERT INTO email_links (token_hash, purpose, user_id, owner_email, new_email, session_id, created_at, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (user_id, purpose) DO UPDATE SET
                  token_hash = excluded.token_hash,
                  owner_email = excluded.owner_email,
                  new_email = excluded.new_email,
+                 session_id = excluded.session_id,
                  created_at = excluded.created_at,
                  expires_at = excluded.expires_at",
         );
@@ -999,6 +1010,7 @@ macro_rules! sqlx_replace_link {
             .bind($crate::common::uuid_to_bytes(link.user_id.0))
             .bind(&link.owner_email)
             .bind(&link.new_email)
+            .bind(&session_id)
             .bind($ts(link.created_at))
             .bind($ts(link.expires_at))
             .execute(&$pool)
@@ -1020,13 +1032,16 @@ macro_rules! sqlx_replace_link {
         // concurrent replace's insert then waits on, even another user's.
         let user_id = $crate::common::uuid_to_bytes(link.user_id.0);
         let purpose = $crate::common::purpose_to_str(link.purpose);
+        let session_id = link
+            .session_id
+            .map(|id| $crate::common::uuid_to_bytes(id.0));
         let update_sql = $ph(
-            "UPDATE email_links SET token_hash = ?, owner_email = ?, new_email = ?, created_at = ?, expires_at = ?
+            "UPDATE email_links SET token_hash = ?, owner_email = ?, new_email = ?, session_id = ?, created_at = ?, expires_at = ?
              WHERE user_id = ? AND purpose = ?",
         );
         let insert_sql = $ph(
-            "INSERT INTO email_links (token_hash, purpose, user_id, owner_email, new_email, created_at, expires_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO email_links (token_hash, purpose, user_id, owner_email, new_email, session_id, created_at, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         );
         let mut attempts = 0;
         loop {
@@ -1035,6 +1050,7 @@ macro_rules! sqlx_replace_link {
                 .bind($crate::common::token_hash_bytes(&link.token_hash))
                 .bind(&link.owner_email)
                 .bind(&link.new_email)
+                .bind(&session_id)
                 .bind($ts(link.created_at))
                 .bind($ts(link.expires_at))
                 .bind(&user_id)
@@ -1053,6 +1069,7 @@ macro_rules! sqlx_replace_link {
                 .bind(&user_id)
                 .bind(&link.owner_email)
                 .bind(&link.new_email)
+                .bind(&session_id)
                 .bind($ts(link.created_at))
                 .bind($ts(link.expires_at))
                 .execute(&$pool)

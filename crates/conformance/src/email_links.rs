@@ -1,5 +1,5 @@
 use doorman_core::session::hash_token;
-use doorman_core::storage::{EmailLink, EmailLinkPurpose, ExpiringStores, UserId};
+use doorman_core::storage::{EmailLink, EmailLinkPurpose, ExpiringStores, SessionId, UserId};
 
 use crate::fixtures::{RACERS, days, link, present};
 
@@ -15,6 +15,7 @@ pub(crate) async fn email_link_single_use(stores: &ExpiringStores) {
             purpose: EmailLinkPurpose::Signup,
             owner_email: None,
             new_email: None,
+            session_id: None,
             created_at: present(),
             expires_at: days(365),
         })
@@ -46,6 +47,7 @@ pub(crate) async fn email_link_single_use(stores: &ExpiringStores) {
             purpose: EmailLinkPurpose::Signup,
             owner_email: None,
             new_email: None,
+            session_id: None,
             created_at: present(),
             expires_at: days(365),
         })
@@ -61,10 +63,12 @@ pub(crate) async fn email_link_single_use(stores: &ExpiringStores) {
         EmailLinkPurpose::Signup,
         "the link comes back with the purpose it was stored under",
     );
+    assert_eq!(redeemed.session_id, None);
 }
 
 pub(crate) async fn email_link_email_change_payload(stores: &ExpiringStores) {
     let user_id = UserId::new();
+    let session_id = SessionId::new();
 
     let tokens = &stores.email_links;
     let hash = hash_token("email-change-token");
@@ -75,6 +79,7 @@ pub(crate) async fn email_link_email_change_payload(stores: &ExpiringStores) {
             purpose: EmailLinkPurpose::EmailChange,
             owner_email: Some("old-address@example.com".to_string()),
             new_email: Some("new-address@example.com".to_string()),
+            session_id: Some(session_id),
             created_at: present(),
             expires_at: days(365),
         })
@@ -96,6 +101,11 @@ pub(crate) async fn email_link_email_change_payload(stores: &ExpiringStores) {
         redeemed.owner_email.as_deref(),
         Some("old-address@example.com"),
         "the owner's address round-trips through storage",
+    );
+    assert_eq!(
+        redeemed.session_id,
+        Some(session_id),
+        "the requesting session round-trips through storage",
     );
 }
 

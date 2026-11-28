@@ -78,6 +78,7 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
         purpose: EmailLinkPurpose::Signup,
         owner_email: None,
         new_email: None,
+        session_id: None,
         created_at: now,
         expires_at: now + Duration::minutes(30),
     };
