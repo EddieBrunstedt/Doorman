@@ -136,6 +136,7 @@ impl SessionTransport {
 pub struct Session {
     pub id: SessionId,
     pub user_id: UserId,
+    pub credential_id: Vec<u8>,
     pub token_hash: TokenHash,
     pub transport: SessionTransport,
     pub created_at: DateTime<Utc>,
@@ -150,6 +151,7 @@ pub struct Session {
 pub struct SessionSummary {
     pub id: SessionId,
     pub user_id: UserId,
+    pub credential_id: Vec<u8>,
     pub transport: SessionTransport,
     pub created_at: DateTime<Utc>,
     pub last_used_at: DateTime<Utc>,
@@ -205,6 +207,12 @@ pub trait SessionStore: Send + Sync {
         &self,
         user_id: UserId,
         except: Option<SessionId>,
+    ) -> StorageResult<u64>;
+
+    async fn delete_sessions_for_passkey(
+        &self,
+        user_id: UserId,
+        credential_id: &[u8],
     ) -> StorageResult<u64>;
 
     async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64>;

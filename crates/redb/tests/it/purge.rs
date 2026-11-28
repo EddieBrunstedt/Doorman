@@ -32,6 +32,7 @@ async fn seed(stores: &ExpiringStores, tag: &str, expires_at: DateTime<Utc>) -> 
     let session = Session {
         id: SessionId::new(),
         user_id: UserId::new(),
+        credential_id: b"purge-cred".to_vec(),
         token_hash: hash_token(&format!("{tag}-session")),
         transport: SessionTransport::Cookie,
         created_at,

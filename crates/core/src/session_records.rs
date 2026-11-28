@@ -163,6 +163,7 @@ impl SessionRecords {
         let session = Session {
             id,
             user_id,
+            credential_id: passkey.credential_id.clone(),
             token_hash,
             transport,
             created_at: now,
@@ -270,6 +271,24 @@ impl SessionRecords {
             .delete_sessions_for_user(user_id, None)
             .await?;
         tracing::info!(count, outcome = "revoked_all", "user sessions revoked");
+        Ok(count)
+    }
+
+    #[tracing::instrument(skip(self, credential_id), fields(user_id = %user_id))]
+    pub(crate) async fn revoke_for_passkey(
+        &self,
+        user_id: UserId,
+        credential_id: &[u8],
+    ) -> Result<u64> {
+        let count = self
+            .sessions
+            .delete_sessions_for_passkey(user_id, credential_id)
+            .await?;
+        tracing::info!(
+            count,
+            outcome = "revoked_for_passkey",
+            "passkey sessions revoked"
+        );
         Ok(count)
     }
 

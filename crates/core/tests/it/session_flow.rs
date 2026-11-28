@@ -791,45 +791,52 @@ async fn bulk_revocations_are_refused_during_recovery_cool_down() {
     }
 }
 
-type ActionFor = fn(&LoggedInUser, &IssuedSession) -> DestructiveAction;
+type ActionFor = fn(&LoggedInUser, &IssuedSession, &[u8]) -> DestructiveAction;
 
 #[tokio::test]
 async fn a_destructive_action_reports_whether_it_ended_the_acting_session() {
-    let cases: [(&str, ActionFor, CurrentSession); 6] = [
+    let cases: [(&str, ActionFor, CurrentSession); 7] = [
         (
             "delete user",
-            |_, _| DestructiveAction::DeleteUser,
+            |_, _, _| DestructiveAction::DeleteUser,
             CurrentSession::Ended,
         ),
         (
             "request email change",
-            |_, _| DestructiveAction::RequestEmailChange {
+            |_, _, _| DestructiveAction::RequestEmailChange {
                 new_email: "new@example.com".into(),
             },
             CurrentSession::Kept,
         ),
         (
-            "remove passkey",
-            |alice, _| DestructiveAction::RemovePasskey {
+            "remove own passkey",
+            |alice, _, _| DestructiveAction::RemovePasskey {
                 credential_id: alice.credential_id.clone(),
+            },
+            CurrentSession::Ended,
+        ),
+        (
+            "remove another passkey",
+            |_, _, other_passkey| DestructiveAction::RemovePasskey {
+                credential_id: other_passkey.to_vec(),
             },
             CurrentSession::Kept,
         ),
         (
             "revoke another session",
-            |_, other| DestructiveAction::RevokeAnotherSession {
+            |_, other, _| DestructiveAction::RevokeAnotherSession {
                 id: other.session.id,
             },
             CurrentSession::Kept,
         ),
         (
             "revoke other sessions",
-            |_, _| DestructiveAction::RevokeOtherSessions,
+            |_, _, _| DestructiveAction::RevokeOtherSessions,
             CurrentSession::Kept,
         ),
         (
             "log out everywhere",
-            |_, _| DestructiveAction::LogOutEverywhere,
+            |_, _, _| DestructiveAction::LogOutEverywhere,
             CurrentSession::Ended,
         ),
     ];
@@ -837,11 +844,18 @@ async fn a_destructive_action_reports_whether_it_ended_the_acting_session() {
         let h = Harness::fresh();
         let mut alice = logged_in_user(&h, "alice@example.com").await;
         let other = alice.log_in_again(&h).await;
+        let mut backup_wa = authenticator();
+        let other_passkey = register_passkey(&h, alice.user.id, &mut backup_wa, None).await;
         let current = &alice.session.session;
 
         let reported = h
             .session_manager
-            .perform(current, action(&alice, &other), None, request_context())
+            .perform(
+                current,
+                action(&alice, &other, &other_passkey.credential_id),
+                None,
+                request_context(),
+            )
             .await
             .unwrap_or_else(|err| panic!("{name}: {err:?}"));
 

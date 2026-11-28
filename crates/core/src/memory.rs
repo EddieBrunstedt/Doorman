@@ -307,6 +307,16 @@ impl SessionStore for InMemorySessionStore {
             .remove_where(|id, s| s.user_id == user_id && Some(*id) != except))
     }
 
+    async fn delete_sessions_for_passkey(
+        &self,
+        user_id: UserId,
+        credential_id: &[u8],
+    ) -> StorageResult<u64> {
+        Ok(self
+            .write()
+            .remove_where(|_, s| s.user_id == user_id && s.credential_id == credential_id))
+    }
+
     async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
         Ok(self.write().remove_where(|_, s| s.expires_at <= now))
     }

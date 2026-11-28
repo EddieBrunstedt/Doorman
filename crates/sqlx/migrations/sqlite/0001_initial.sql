@@ -11,6 +11,7 @@ CREATE TABLE users (
 CREATE TABLE sessions (
     id BLOB PRIMARY KEY,
     user_id BLOB NOT NULL,
+    credential_id BLOB NOT NULL,
     token_hash BLOB NOT NULL UNIQUE,
     transport TEXT NOT NULL,
     dpop_jkt BLOB,

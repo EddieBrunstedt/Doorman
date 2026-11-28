@@ -109,9 +109,10 @@ pub(crate) async fn owner_indexes_track_removals(stores: &ExpiringStores) {
     let user_id = UserId::new();
 
     let sessions = &stores.sessions;
-    let session = |token: &str, expires_at| Session {
+    let session = |token: &str, credential_id: &[u8], expires_at| Session {
         id: SessionId::new(),
         user_id,
+        credential_id: credential_id.to_vec(),
         token_hash: hash_token(token),
         transport: SessionTransport::Cookie,
         created_at: days(-2),
@@ -121,11 +122,12 @@ pub(crate) async fn owner_indexes_track_removals(stores: &ExpiringStores) {
         user_agent: None,
         recovery_cool_down_until: None,
     };
-    let deleted = session("index-deleted-session", days(365));
-    let expired = session("index-expired-session", days(-1));
-    let kept = session("index-kept-session", days(365));
-    let other = session("index-other-session", days(365));
-    for s in [&deleted, &expired, &kept, &other] {
+    let deleted = session("index-deleted-session", b"cred-keep", days(365));
+    let expired = session("index-expired-session", b"cred-keep", days(-1));
+    let by_passkey = session("index-passkey-session", b"cred-drop", days(365));
+    let kept = session("index-kept-session", b"cred-keep", days(365));
+    let other = session("index-other-session", b"cred-keep", days(365));
+    for s in [&deleted, &expired, &by_passkey, &kept, &other] {
         sessions
             .create_session(s.clone())
             .await
@@ -135,6 +137,14 @@ pub(crate) async fn owner_indexes_track_removals(stores: &ExpiringStores) {
         .delete_session(deleted.id)
         .await
         .expect("delete session");
+    assert_eq!(
+        sessions
+            .delete_sessions_for_passkey(user_id, b"cred-drop")
+            .await
+            .expect("delete sessions for passkey"),
+        1,
+        "the session for the dropped passkey is removed",
+    );
     assert!(
         sessions.purge_expired(now).await.expect("purge sessions") >= 1,
         "the expired session was purged",
@@ -312,6 +322,7 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
     let session = |user_id, token: &str| Session {
         id: SessionId::new(),
         user_id,
+        credential_id: b"dup-cred".to_vec(),
         token_hash: hash_token(token),
         transport: SessionTransport::Cookie,
         created_at: now,

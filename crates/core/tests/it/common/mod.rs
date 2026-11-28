@@ -341,6 +341,16 @@ impl SessionStore for CountingSessionStore {
         self.inner.delete_sessions_for_user(user_id, except).await
     }
 
+    async fn delete_sessions_for_passkey(
+        &self,
+        user_id: UserId,
+        credential_id: &[u8],
+    ) -> StorageResult<u64> {
+        self.inner
+            .delete_sessions_for_passkey(user_id, credential_id)
+            .await
+    }
+
     async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
         self.inner.purge_expired(now).await
     }
@@ -800,6 +810,7 @@ async fn stored_session(
         .create_session(Session {
             id,
             user_id,
+            credential_id: format!("test-passkey-{id}").into_bytes(),
             token_hash: hash_token(&token),
             transport: SessionTransport::Cookie,
             created_at: now,

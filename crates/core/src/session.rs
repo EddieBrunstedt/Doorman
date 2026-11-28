@@ -386,6 +386,7 @@ impl From<Session> for SessionSummary {
         Self {
             id: value.id,
             user_id: value.user_id,
+            credential_id: value.credential_id,
             transport: value.transport,
             created_at: value.created_at,
             last_used_at: value.last_used_at,
@@ -402,6 +403,7 @@ impl From<&Session> for SessionSummary {
         Self {
             id: value.id,
             user_id: value.user_id,
+            credential_id: value.credential_id.clone(),
             transport: value.transport,
             created_at: value.created_at,
             last_used_at: value.last_used_at,
@@ -441,6 +443,7 @@ mod tests {
         let session = Session {
             id: SessionId::new(),
             user_id: UserId::new(),
+            credential_id: b"cred-1".to_vec(),
             token_hash: TokenHash([7u8; 32]),
             transport: SessionTransport::Dpop {
                 jkt: JwkThumbprint([9u8; 32]),
@@ -456,6 +459,7 @@ mod tests {
         let summary = SessionSummary::from(&session);
         assert_eq!(summary.id, session.id);
         assert_eq!(summary.user_id, session.user_id);
+        assert_eq!(summary.credential_id, session.credential_id);
         assert_eq!(summary.transport, session.transport);
         assert_eq!(summary.created_at, created_at);
         assert_eq!(summary.last_used_at, last_used_at);
@@ -475,6 +479,7 @@ mod tests {
         let session = Session {
             id: SessionId::new(),
             user_id: UserId::new(),
+            credential_id: b"cred-1".to_vec(),
             token_hash: hash_token("does-not-matter"),
             transport: SessionTransport::Cookie,
             created_at: now,

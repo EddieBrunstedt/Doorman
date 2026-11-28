@@ -253,6 +253,17 @@ impl<R: Expiring> Table<R> {
         self.delete_rows(&found, Some(owner), None).await
     }
 
+    pub(crate) async fn delete_owned_where(
+        &self,
+        owner: UserId,
+        matches: impl Fn(&R) -> bool,
+    ) -> StorageResult<u64> {
+        let entries = self.owned_entries(owner).await?;
+        let mut found = self.find(entries).await?;
+        found.retain(|found| found.row.as_ref().is_some_and(&matches));
+        self.delete_rows(&found, Some(owner), None).await
+    }
+
     pub(crate) async fn purge(&self, now: DateTime<Utc>) -> StorageResult<u64> {
         let cutoff_ms = now.timestamp_millis();
         let mut removed = 0;
@@ -422,6 +433,7 @@ mod tests {
         Session {
             id: SessionId::new(),
             user_id,
+            credential_id: b"cred".to_vec(),
             token_hash: hash_token(token),
             transport: SessionTransport::Cookie,
             created_at: Utc::now(),

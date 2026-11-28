@@ -358,6 +358,7 @@ mod tests {
         Session {
             id: SessionId::new(),
             user_id,
+            credential_id: b"cred".to_vec(),
             token_hash: hash_token(&SessionId::new().to_string()),
             transport: SessionTransport::Cookie,
             created_at: expires_at - Duration::hours(1),

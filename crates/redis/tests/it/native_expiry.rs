@@ -15,6 +15,7 @@ fn session(token: &str, now: DateTime<Utc>, expires_at: DateTime<Utc>) -> Sessio
     Session {
         id: SessionId::new(),
         user_id: UserId::new(),
+        credential_id: b"cred".to_vec(),
         token_hash: hash_token(token),
         transport: SessionTransport::Cookie,
         created_at: now,

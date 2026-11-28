@@ -93,8 +93,13 @@ impl DestructiveActions {
                 Ok(CurrentSession::Kept)
             }
             DestructiveAction::RemovePasskey { credential_id } => {
+                let ended = cleared.session().credential_id == credential_id;
                 self.passkey.remove_passkey(cleared, &credential_id).await?;
-                Ok(CurrentSession::Kept)
+                Ok(if ended {
+                    CurrentSession::Ended
+                } else {
+                    CurrentSession::Kept
+                })
             }
             DestructiveAction::RevokeAnotherSession { id } => {
                 self.revoke_another(cleared, id).await?;

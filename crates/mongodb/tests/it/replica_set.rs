@@ -148,6 +148,7 @@ async fn reads_see_every_finished_write_when_the_host_prefers_secondaries() {
     let session = Session {
         id: SessionId::new(),
         user_id,
+        credential_id: credential_id.clone(),
         token_hash: hash_token("replica-set-session"),
         transport: SessionTransport::Cookie,
         created_at: now,

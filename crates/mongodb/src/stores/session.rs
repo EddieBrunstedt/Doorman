@@ -96,6 +96,23 @@ impl SessionStore for MongoSessionStore {
         Ok(result.deleted_count)
     }
 
+    async fn delete_sessions_for_passkey(
+        &self,
+        user_id: UserId,
+        credential_id: &[u8],
+    ) -> StorageResult<u64> {
+        let credential_id_bin = Bson::Binary(Binary {
+            subtype: BinarySubtype::Generic,
+            bytes: credential_id.to_vec(),
+        });
+        let filter = doc! {
+            "user_id": user_id.0.to_string(),
+            "credential_id": credential_id_bin,
+        };
+        let result = self.coll.delete_many(filter).await.map_err(err)?;
+        Ok(result.deleted_count)
+    }
+
     async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
         let filter = doc! { "expires_at": { "$lte": to_bson_dt(now) } };
         let result = self.coll.delete_many(filter).await.map_err(err)?;

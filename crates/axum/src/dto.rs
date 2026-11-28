@@ -29,6 +29,7 @@ impl UserDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionDto {
     pub id: SessionId,
+    pub credential_id: String,
     pub transport: SessionTransport,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
@@ -42,6 +43,7 @@ impl SessionDto {
     pub fn new(value: &SessionSummary, is_current: bool) -> Self {
         Self {
             id: value.id,
+            credential_id: URL_SAFE_NO_PAD.encode(&value.credential_id),
             transport: value.transport,
             created_at: value.created_at,
             expires_at: value.expires_at,
@@ -268,6 +270,7 @@ mod tests {
         SessionSummary {
             id: SessionId::new(),
             user_id: UserId::new(),
+            credential_id: b"cred-1".to_vec(),
             transport: SessionTransport::Dpop {
                 jkt: doorman_core::storage::JwkThumbprint([9u8; 32]),
             },

@@ -220,12 +220,13 @@ macro_rules! sqlx_stores {
                 session: $crate::stores::__reexport::Session,
             ) -> $crate::stores::__reexport::StorageResult<()> {
                 let sql = $ph(
-                    "INSERT INTO sessions (id, user_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent, recovery_cool_down_until)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO sessions (id, user_id, credential_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent, recovery_cool_down_until)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 );
                 ::sqlx::query(::sqlx::AssertSqlSafe(sql))
                     .bind($crate::common::uuid_to_bytes(session.id.0))
                     .bind($crate::common::uuid_to_bytes(session.user_id.0))
+                    .bind(&session.credential_id)
                     .bind($crate::common::token_hash_bytes(&session.token_hash))
                     .bind($crate::common::session_transport_to_str(&session.transport))
                     .bind(session.transport.dpop_jkt().map(|jkt| jkt.0.to_vec()))
@@ -267,7 +268,7 @@ macro_rules! sqlx_stores {
                 Option<$crate::stores::__reexport::Session>,
             > {
                 let sql = $ph(
-                    "SELECT id, user_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent, recovery_cool_down_until
+                    "SELECT id, user_id, credential_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent, recovery_cool_down_until
                      FROM sessions WHERE token_hash = ?",
                 );
                 let row = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
@@ -285,7 +286,7 @@ macro_rules! sqlx_stores {
                 Option<$crate::stores::__reexport::Session>,
             > {
                 let sql = $ph(
-                    "SELECT id, user_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent, recovery_cool_down_until
+                    "SELECT id, user_id, credential_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent, recovery_cool_down_until
                      FROM sessions WHERE id = ?",
                 );
                 let row = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
@@ -303,7 +304,7 @@ macro_rules! sqlx_stores {
                 Vec<$crate::stores::__reexport::Session>,
             > {
                 let sql = $ph(
-                    "SELECT id, user_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent, recovery_cool_down_until
+                    "SELECT id, user_id, credential_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent, recovery_cool_down_until
                      FROM sessions WHERE user_id = ?",
                 );
                 let rows = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
@@ -354,6 +355,21 @@ macro_rules! sqlx_stores {
                 Ok(result.rows_affected())
             }
 
+            async fn delete_sessions_for_passkey(
+                &self,
+                user_id: $crate::stores::__reexport::UserId,
+                credential_id: &[u8],
+            ) -> $crate::stores::__reexport::StorageResult<u64> {
+                let sql = $ph("DELETE FROM sessions WHERE user_id = ? AND credential_id = ?");
+                let result = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
+                    .bind($crate::common::uuid_to_bytes(user_id.0))
+                    .bind(credential_id)
+                    .execute(&self.pool)
+                    .await
+                    .map_err($crate::common::storage_err)?;
+                Ok(result.rows_affected())
+            }
+
             async fn purge_expired(
                 &self,
                 now: $crate::stores::__reexport::DateTime<$crate::stores::__reexport::Utc>,
@@ -374,6 +390,9 @@ macro_rules! sqlx_stores {
             use ::sqlx::Row as _;
             let id_bytes: Vec<u8> = row.try_get("id").map_err($crate::common::storage_err)?;
             let user_id_bytes: Vec<u8> = row.try_get("user_id").map_err($crate::common::storage_err)?;
+            let credential_id: Vec<u8> = row
+                .try_get("credential_id")
+                .map_err($crate::common::storage_err)?;
             let hash_bytes: Vec<u8> = row.try_get("token_hash").map_err($crate::common::storage_err)?;
             let transport: String = row.try_get("transport").map_err($crate::common::storage_err)?;
             let dpop_jkt: Option<Vec<u8>> =
@@ -386,6 +405,7 @@ macro_rules! sqlx_stores {
                 user_id: $crate::stores::__reexport::UserId(
                     $crate::common::uuid_from_row(user_id_bytes)?,
                 ),
+                credential_id,
                 token_hash: $crate::common::token_hash_from_bytes(&hash_bytes)?,
                 transport: $crate::common::session_transport_from_parts(
                     &transport,

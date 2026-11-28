@@ -135,6 +135,7 @@ mod tests {
         let mk_session = |tag: u8, expires_at: DateTime<Utc>| Session {
             id: SessionId::new(),
             user_id,
+            credential_id: vec![tag; 16],
             token_hash: TokenHash([tag; 32]),
             transport: SessionTransport::Cookie,
             created_at: now - chrono::Duration::hours(2),

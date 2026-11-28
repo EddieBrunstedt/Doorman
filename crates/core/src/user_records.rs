@@ -260,6 +260,23 @@ impl UserRecords {
         {
             return Err(refusal.into_error());
         }
+        // Passkey removal deletes the passkey before its sessions, so re-reading it here catches a
+        // removal that raced this session's write.
+        match self
+            .passkeys
+            .find_passkey_by_credential_id(&passkey.credential_id)
+            .await
+        {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                self.sessions.discard(&issued.session).await;
+                return Err(Error::PasskeyNotFound);
+            }
+            Err(error) => {
+                self.sessions.discard(&issued.session).await;
+                return Err(error.into());
+            }
+        }
 
         self.audit
             .emit(

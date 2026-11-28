@@ -116,6 +116,30 @@ impl SessionStore for RedbSessionStore {
             .await
     }
 
+    async fn delete_sessions_for_passkey(
+        &self,
+        user_id: UserId,
+        credential_id: &[u8],
+    ) -> StorageResult<u64> {
+        let credential_id = credential_id.to_vec();
+        self.handle
+            .write(move |wtxn| {
+                let mut sessions = Writer::<Session>::open(wtxn)?;
+                let mut removed = 0;
+                for key in sessions.owned_keys(user_id)? {
+                    if sessions
+                        .get(&key)?
+                        .is_some_and(|session| session.credential_id == credential_id)
+                        && sessions.remove(&key)?
+                    {
+                        removed += 1;
+                    }
+                }
+                Ok(removed)
+            })
+            .await
+    }
+
     async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
         self.handle
             .write(move |wtxn| Writer::<Session>::open(wtxn)?.purge(now))

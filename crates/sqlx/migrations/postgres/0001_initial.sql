@@ -11,6 +11,7 @@ CREATE TABLE users (
 CREATE TABLE sessions (
     id BYTEA PRIMARY KEY,
     user_id BYTEA NOT NULL,
+    credential_id BYTEA NOT NULL,
     token_hash BYTEA NOT NULL UNIQUE,
     transport TEXT NOT NULL,
     dpop_jkt BYTEA,

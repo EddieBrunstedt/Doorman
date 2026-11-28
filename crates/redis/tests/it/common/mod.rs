@@ -114,6 +114,7 @@ pub fn session(user_id: UserId, token: &str, expires_at: DateTime<Utc>) -> Sessi
     Session {
         id: SessionId::new(),
         user_id,
+        credential_id: b"cred".to_vec(),
         token_hash: hash_token(token),
         transport: SessionTransport::Cookie,
         created_at: Utc::now(),

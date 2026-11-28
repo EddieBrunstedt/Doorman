@@ -167,6 +167,7 @@ pub enum AuditEventKind {
     },
     PasskeyRemoved {
         user_id: UserId,
+        revoked_sessions: u64,
     },
     PasskeyRenamed {
         user_id: UserId,
@@ -252,7 +253,7 @@ impl AuditEventKind {
             | Self::LoggedOut { user_id, .. }
             | Self::LoginSucceeded { user_id }
             | Self::PasskeyAdded { user_id }
-            | Self::PasskeyRemoved { user_id }
+            | Self::PasskeyRemoved { user_id, .. }
             | Self::PasskeyRenamed { user_id }
             | Self::SignupRequested { user_id }
             | Self::SignupLinkRedeemed { user_id }

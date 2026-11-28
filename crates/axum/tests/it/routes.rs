@@ -129,6 +129,7 @@ async fn passkeys_are_added_listed_renamed_and_removed() {
     let remaining: Vec<PasskeyDto> = list.json();
     assert_eq!(remaining.len(), 1);
     assert_ne!(remaining[0].credential_id, added.credential_id);
+    assert_eq!(auth.session.credential_id, remaining[0].credential_id);
 }
 
 #[tokio::test]

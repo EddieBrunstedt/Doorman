@@ -3,20 +3,21 @@ use std::num::NonZeroU32;
 use chrono::Duration as ChronoDuration;
 use doorman_core::audit::{AuditEventKind, AuthFailureReason, RedemptionFailureReason, SecretKind};
 use doorman_core::clock::Clock;
-use doorman_core::destructive::DestructiveAction;
+use doorman_core::destructive::{CurrentSession, DestructiveAction};
 use doorman_core::error::Error;
 use doorman_core::passkey::{MAX_PASSKEY_NAME_LEN, PasskeyConfig};
-use doorman_core::session::{RequestTransport, SessionContext, hash_token};
+use doorman_core::session::{RequestTransport, SessionConfig, SessionContext, hash_token};
 use doorman_core::storage::{
-    PasskeyChallengeStore, PasskeyStore, PasskeyUse, UserStatus, UserStore,
+    PasskeyChallengeStore, PasskeyStore, PasskeyUse, SessionStore, UserStatus, UserStore,
 };
 use doorman_test_support::request_context;
 use webauthn_rs_proto::AuthenticatorTransport;
 
 use crate::common::{
-    Harness, assert_discoverable_request_options, assert_resident_registration_options,
-    authenticator, kinds, last_email_change_token, make_user, passkey_config, passkey_count,
-    register_passkey, session_count, session_for, session_in_cool_down_for,
+    Harness, RECOVERY_URL, assert_discoverable_request_options,
+    assert_resident_registration_options, authenticator, kinds, last_email_change_token, log_in,
+    logged_in_user, make_user, passkey_config, passkey_count, provision_user, register_passkey,
+    session_count, session_for, session_in_cool_down_for, token_from_email, within_deadline,
 };
 
 #[tokio::test]
@@ -1169,6 +1170,246 @@ async fn remove_passkey_refused_during_recovery_cool_down() {
         .await
         .expect("removal allowed once the cool-down lapses");
     assert_eq!(passkey_count(&h, user.id).await, 0);
+}
+
+#[tokio::test]
+async fn removing_a_passkey_ends_the_sessions_it_started() {
+    let h = Harness::builder()
+        .session_config(SessionConfig::default())
+        .build();
+    let user = provision_user(&h, "alice@example.com").await;
+    let own_passkey = h
+        .passkeys
+        .list_passkeys_for_user(user.id)
+        .await
+        .expect("list")
+        .remove(0);
+    let own_session = session_for(&h, &user).await;
+
+    h.recovery
+        .request_recovery("alice@example.com", request_context())
+        .await
+        .expect("request");
+    let link = h
+        .email
+        .sent()
+        .into_iter()
+        .rev()
+        .find(|e| e.subject == "Recover access with a new passkey")
+        .expect("link queued");
+    let started = h
+        .recovery
+        .redeem_recovery_link(
+            &token_from_email(&link.body_text, RECOVERY_URL),
+            request_context(),
+        )
+        .await
+        .expect("redeem");
+    let attestation = authenticator().do_registration(started.options);
+    let recovered = h
+        .recovery
+        .finish_recovery(
+            &started.challenge_id,
+            &attestation,
+            None,
+            RequestTransport::Cookie,
+            request_context(),
+        )
+        .await
+        .expect("finish");
+    assert!(recovered.session.session.is_in_recovery_cool_down());
+
+    let outcome = h
+        .session_manager
+        .perform(
+            &own_session,
+            DestructiveAction::RemovePasskey {
+                credential_id: recovered.passkey.credential_id.clone(),
+            },
+            None,
+            request_context(),
+        )
+        .await
+        .expect("the user removes the passkey the recovery registered");
+    assert_eq!(outcome, CurrentSession::Kept);
+
+    h.clock.advance(ChronoDuration::hours(25));
+    let still_there = h
+        .session_manager
+        .resolve(&recovered.session.token, &RequestTransport::Cookie)
+        .await
+        .expect("resolve");
+    assert!(
+        still_there.is_none(),
+        "the session a removed passkey started must end with it"
+    );
+    assert!(
+        h.passkeys
+            .find_passkey_by_credential_id(&own_passkey.credential_id)
+            .await
+            .expect("find own passkey")
+            .is_some(),
+        "the user's own passkey is untouched"
+    );
+}
+
+#[tokio::test]
+async fn removing_a_passkey_ends_only_its_sessions_and_ends_the_acting_session_if_it_is_one() {
+    let h = Harness::fresh();
+    let mut alice = logged_in_user(&h, "alice@example.com").await;
+    let first_extra = alice.log_in_again(&h).await;
+
+    let mut second_wa = authenticator();
+    let second_passkey = register_passkey(&h, alice.user.id, &mut second_wa, Some("phone")).await;
+    let second_a = log_in(
+        &h,
+        &mut second_wa,
+        &second_passkey.credential_id,
+        request_context(),
+    )
+    .await;
+    let second_b = log_in(
+        &h,
+        &mut second_wa,
+        &second_passkey.credential_id,
+        request_context(),
+    )
+    .await;
+
+    let audit_before = h.audit.events().len();
+    let outcome = h
+        .session_manager
+        .perform(
+            &alice.session.session,
+            DestructiveAction::RemovePasskey {
+                credential_id: second_passkey.credential_id.clone(),
+            },
+            None,
+            request_context(),
+        )
+        .await
+        .expect("remove other passkey");
+    assert_eq!(outcome, CurrentSession::Kept);
+
+    for token in [&second_a.token, &second_b.token] {
+        assert!(
+            h.session_manager
+                .resolve(token, &RequestTransport::Cookie)
+                .await
+                .expect("resolve")
+                .is_none(),
+            "every session started by the removed passkey ended"
+        );
+    }
+    for token in [&alice.session.token, &first_extra.token] {
+        assert!(
+            h.session_manager
+                .resolve(token, &RequestTransport::Cookie)
+                .await
+                .expect("resolve")
+                .is_some(),
+            "sessions started by the other passkey stay live"
+        );
+    }
+    assert!(
+        kinds(&h.audit.events()[audit_before..])
+            .iter()
+            .any(|k| matches!(
+                k,
+                AuditEventKind::PasskeyRemoved {
+                    user_id,
+                    revoked_sessions: 2,
+                } if *user_id == alice.user.id
+            )),
+        "audit event records the two sessions ended by removing the passkey"
+    );
+
+    let outcome = h
+        .session_manager
+        .perform(
+            &alice.session.session,
+            DestructiveAction::RemovePasskey {
+                credential_id: alice.credential_id.clone(),
+            },
+            None,
+            request_context(),
+        )
+        .await
+        .expect("remove the acting session's own passkey");
+    assert_eq!(outcome, CurrentSession::Ended);
+
+    for token in [&alice.session.token, &first_extra.token] {
+        assert!(
+            h.session_manager
+                .resolve(token, &RequestTransport::Cookie)
+                .await
+                .expect("resolve")
+                .is_none(),
+            "removing the acting session's own passkey ends it and its sibling sessions"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_login_racing_passkey_removal_leaves_no_session_behind() {
+    let h = Harness::fresh();
+    let user = make_user(&h, "race-remove@example.com").await;
+    let mut wa = authenticator();
+    let passkey = register_passkey(&h, user.id, &mut wa, None).await;
+    let remover_session = session_for(&h, &user).await;
+
+    let (auth_id, rcr) = h
+        .passkey
+        .start_authentication(request_context())
+        .await
+        .expect("start auth");
+    let assertion = wa.do_authentication(rcr, &passkey.credential_id);
+
+    let held = h.session_store.hold_next_session_write();
+    let other = h.another_process();
+    let (login, ()) = within_deadline(async {
+        tokio::join!(
+            h.passkey.finish_authentication(
+                &auth_id,
+                &assertion,
+                RequestTransport::Cookie,
+                request_context(),
+            ),
+            async {
+                held.wait().await;
+                other
+                    .sessions
+                    .perform(
+                        &remover_session,
+                        DestructiveAction::RemovePasskey {
+                            credential_id: passkey.credential_id.clone(),
+                        },
+                        None,
+                        request_context(),
+                    )
+                    .await
+                    .expect("remove passkey during login");
+                held.wait().await;
+            }
+        )
+    })
+    .await;
+
+    assert!(
+        matches!(login, Err(Error::PasskeyNotFound)),
+        "expected PasskeyNotFound when the passkey disappears mid-login, got {login:?}"
+    );
+    let remaining = h
+        .sessions
+        .list_for_user(user.id)
+        .await
+        .expect("list sessions");
+    assert!(
+        remaining
+            .iter()
+            .all(|s| s.credential_id != passkey.credential_id),
+        "no session for the removed passkey survived the race"
+    );
 }
 
 #[tokio::test]

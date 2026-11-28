@@ -23,11 +23,12 @@ impl SessionStore for AuditedSessions {
     async fn create_session(&self, session: Session) -> StorageResult<()> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
         sqlx::query(
-            "INSERT INTO sessions (id, user_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent, recovery_cool_down_until)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO sessions (id, user_id, credential_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent, recovery_cool_down_until)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(session.id.0.as_bytes().to_vec())
         .bind(session.user_id.0.as_bytes().to_vec())
+        .bind(&session.credential_id)
         .bind(session.token_hash.0.to_vec())
         .bind(session_transport_to_str(&session.transport))
         .bind(session.transport.dpop_jkt().map(|jkt| jkt.0.to_vec()))
@@ -83,6 +84,16 @@ impl SessionStore for AuditedSessions {
         self.inner.delete_sessions_for_user(user_id, except).await
     }
 
+    async fn delete_sessions_for_passkey(
+        &self,
+        user_id: UserId,
+        credential_id: &[u8],
+    ) -> StorageResult<u64> {
+        self.inner
+            .delete_sessions_for_passkey(user_id, credential_id)
+            .await
+    }
+
     async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
         self.inner.purge_expired(now).await
     }
@@ -116,6 +127,7 @@ async fn override_create_session_reuses_bundled_reads() {
     let session = Session {
         id: SessionId::new(),
         user_id,
+        credential_id: b"composability-cred".to_vec(),
         token_hash: hash_token("composability-token"),
         transport: SessionTransport::Cookie,
         created_at: now,

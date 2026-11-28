@@ -80,6 +80,7 @@ async fn every_row_expires_at_its_deadline() {
     let session = Session {
         id: SessionId::new(),
         user_id: UserId::new(),
+        credential_id: b"native-expiry-cred".to_vec(),
         token_hash: hash_token("native-expiry-session"),
         transport: SessionTransport::Cookie,
         created_at: now,

@@ -12,10 +12,12 @@ pub(crate) async fn sessions_crud_and_queries(stores: &ExpiringStores) {
     let sessions = &stores.sessions;
     let mk = |token: &str,
               owner: UserId,
+              credential_id: &[u8],
               transport: SessionTransport,
               cool_down: Option<DateTime<Utc>>| Session {
         id: SessionId::new(),
         user_id: owner,
+        credential_id: credential_id.to_vec(),
         token_hash: hash_token(token),
         transport,
         created_at: now,
@@ -26,14 +28,58 @@ pub(crate) async fn sessions_crud_and_queries(stores: &ExpiringStores) {
         recovery_cool_down_until: cool_down,
     };
 
-    let keep = mk("keep", user_id, SessionTransport::Cookie, None);
-    let other_a = mk("other-a", user_id, SessionTransport::Cookie, None);
-    let other_b = mk("other-b", user_id, SessionTransport::Cookie, None);
-    let neighbour = mk("neighbour", other_user, SessionTransport::Cookie, None);
+    let keep = mk(
+        "keep",
+        user_id,
+        b"cred-keep",
+        SessionTransport::Cookie,
+        None,
+    );
+    let other_a = mk(
+        "other-a",
+        user_id,
+        b"cred-drop",
+        SessionTransport::Cookie,
+        None,
+    );
+    let other_b = mk(
+        "other-b",
+        user_id,
+        b"cred-drop",
+        SessionTransport::Cookie,
+        None,
+    );
+    let other_c = mk(
+        "other-c",
+        user_id,
+        b"cred-other",
+        SessionTransport::Cookie,
+        None,
+    );
+    let neighbour = mk(
+        "neighbour",
+        other_user,
+        b"cred-drop",
+        SessionTransport::Cookie,
+        None,
+    );
     let cool_down_until = now + Duration::hours(24);
-    let with_cool_down = mk("cool-down", user_id, dpop(1), Some(cool_down_until));
+    let with_cool_down = mk(
+        "cool-down",
+        user_id,
+        b"cred-cool-down",
+        dpop(1),
+        Some(cool_down_until),
+    );
 
-    for session in [&keep, &other_a, &other_b, &neighbour, &with_cool_down] {
+    for session in [
+        &keep,
+        &other_a,
+        &other_b,
+        &other_c,
+        &neighbour,
+        &with_cool_down,
+    ] {
         sessions
             .create_session(session.clone())
             .await
@@ -46,6 +92,7 @@ pub(crate) async fn sessions_crud_and_queries(stores: &ExpiringStores) {
         .expect("find by hash")
         .expect("session present");
     assert_eq!(by_hash.id, with_cool_down.id);
+    assert_eq!(by_hash.credential_id, b"cred-cool-down");
     assert_eq!(by_hash.transport, dpop(1));
     assert_eq!(by_hash.recovery_cool_down_until, Some(cool_down_until));
     assert_eq!(by_hash.ip.to_string(), "203.0.113.1");
@@ -55,13 +102,20 @@ pub(crate) async fn sessions_crud_and_queries(stores: &ExpiringStores) {
         .await
         .expect("find by id")
         .expect("session present");
+    assert_eq!(by_id.credential_id, b"cred-cool-down");
     assert_eq!(by_id.transport, dpop(1));
     assert_eq!(by_id.recovery_cool_down_until, Some(cool_down_until));
 
     let listed = sessions.list_for_user(user_id).await.expect("list");
     let listed_ids: std::collections::HashSet<_> = listed.iter().map(|s| s.id).collect();
-    let expected: std::collections::HashSet<_> =
-        [keep.id, other_a.id, other_b.id, with_cool_down.id].into();
+    let expected: std::collections::HashSet<_> = [
+        keep.id,
+        other_a.id,
+        other_b.id,
+        other_c.id,
+        with_cool_down.id,
+    ]
+    .into();
     assert_eq!(
         listed_ids, expected,
         "list returns only this user's sessions"
@@ -78,11 +132,44 @@ pub(crate) async fn sessions_crud_and_queries(stores: &ExpiringStores) {
         );
     }
 
+    let removed_for_passkey = sessions
+        .delete_sessions_for_passkey(user_id, b"cred-drop")
+        .await
+        .expect("delete for passkey");
+    assert_eq!(
+        removed_for_passkey, 2,
+        "every session for that passkey and user was removed"
+    );
+    for gone in [&other_a, &other_b] {
+        assert!(
+            sessions
+                .find_session_by_id(gone.id)
+                .await
+                .expect("find dropped by id")
+                .is_none()
+        );
+        assert!(
+            sessions
+                .find_session_by_token_hash(&gone.token_hash)
+                .await
+                .expect("find dropped by hash")
+                .is_none()
+        );
+    }
+    assert!(
+        sessions
+            .find_session_by_id(neighbour.id)
+            .await
+            .expect("find neighbour")
+            .is_some(),
+        "another user's session is untouched even with matching credential bytes"
+    );
+
     let removed = sessions
         .delete_sessions_for_user(user_id, Some(keep.id))
         .await
         .expect("delete others");
-    assert_eq!(removed, 3, "every session except the exception was removed");
+    assert_eq!(removed, 2, "every session except the exception was removed");
     let after = sessions.list_for_user(user_id).await.expect("list after");
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].id, keep.id);
@@ -128,6 +215,7 @@ pub(crate) async fn sessions_purge_expired(stores: &ExpiringStores) {
     let expired = Session {
         id: SessionId::new(),
         user_id,
+        credential_id: b"cred-expired".to_vec(),
         token_hash: hash_token("expired-session"),
         transport: SessionTransport::Cookie,
         created_at: now - Duration::hours(2),
@@ -140,6 +228,7 @@ pub(crate) async fn sessions_purge_expired(stores: &ExpiringStores) {
     let live = Session {
         id: SessionId::new(),
         user_id,
+        credential_id: b"cred-live".to_vec(),
         token_hash: hash_token("live-session"),
         transport: SessionTransport::Cookie,
         created_at: now,
@@ -187,6 +276,7 @@ pub(crate) async fn session_touch_slides_deadline(stores: &ExpiringStores) {
     let original = Session {
         id: SessionId::new(),
         user_id,
+        credential_id: b"cred-touch".to_vec(),
         token_hash,
         transport: dpop(2),
         created_at,
@@ -225,6 +315,7 @@ pub(crate) async fn session_touch_slides_deadline(stores: &ExpiringStores) {
     assert_eq!(by_hash.expires_at, new_expires_at);
 
     assert_eq!(by_id.id, original.id);
+    assert_eq!(by_id.credential_id, original.credential_id);
     assert_eq!(by_id.token_hash, original.token_hash);
     assert_eq!(by_id.created_at, original.created_at);
     assert_eq!(by_id.ip, original.ip);
@@ -262,6 +353,7 @@ pub(crate) async fn session_touch_does_not_resurrect(stores: &ExpiringStores) {
     let phantom = Session {
         id: SessionId::new(),
         user_id,
+        credential_id: b"cred-phantom".to_vec(),
         token_hash: hash_token("touch-never-created"),
         transport: SessionTransport::Cookie,
         created_at,
@@ -331,6 +423,7 @@ pub(crate) async fn session_touch_races_revoke(stores: &ExpiringStores) {
         .map(|i| Session {
             id: SessionId::new(),
             user_id,
+            credential_id: b"cred-race".to_vec(),
             token_hash: hash_token(&format!("touch-race-{i}")),
             transport: SessionTransport::Cookie,
             created_at: now,
@@ -417,6 +510,7 @@ pub(crate) async fn session_revoke_races_creation(stores: &ExpiringStores) {
     let session = |token: String| Session {
         id: SessionId::new(),
         user_id,
+        credential_id: b"cred-revoke-race".to_vec(),
         token_hash: hash_token(&token),
         transport: SessionTransport::Cookie,
         created_at: now,

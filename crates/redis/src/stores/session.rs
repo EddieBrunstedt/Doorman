@@ -97,6 +97,16 @@ impl SessionStore for RedisSessionStore {
         self.table.delete_owned(user_id, except.as_deref()).await
     }
 
+    async fn delete_sessions_for_passkey(
+        &self,
+        user_id: UserId,
+        credential_id: &[u8],
+    ) -> StorageResult<u64> {
+        self.table
+            .delete_owned_where(user_id, |session| session.credential_id == credential_id)
+            .await
+    }
+
     async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
         self.table.purge(now).await
     }

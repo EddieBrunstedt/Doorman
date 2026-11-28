@@ -12,6 +12,7 @@ CREATE TABLE users (
 CREATE TABLE sessions (
     id BINARY(16) PRIMARY KEY,
     user_id BINARY(16) NOT NULL,
+    credential_id VARBINARY(1024) NOT NULL,
     token_hash BINARY(32) NOT NULL UNIQUE,
     transport VARCHAR(32) NOT NULL,
     dpop_jkt BINARY(32),

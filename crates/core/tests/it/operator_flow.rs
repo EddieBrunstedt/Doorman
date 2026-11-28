@@ -10,8 +10,9 @@ use doorman_core::storage::{
 use doorman_test_support::request_context;
 
 use crate::common::{
-    Harness, HarnessBuilder, RECOVERY_URL, assert_last_redemption_unknown, last_email_change_token,
-    passkey_count, provision_user, session_count, session_for, token_from_email,
+    Harness, HarnessBuilder, RECOVERY_URL, assert_last_redemption_unknown, authenticator,
+    last_email_change_token, log_in, passkey_count, provision_user, register_passkey,
+    session_count, session_for, token_from_email,
 };
 
 async fn first_credential_id(h: &Harness, user_id: UserId) -> Vec<u8> {
@@ -233,15 +234,26 @@ async fn operator_remove_passkey_attributes_to_operator_and_sends_operator_copy(
         0,
         "the passkey was removed"
     );
+    assert_eq!(
+        session_count(&h, user.id).await,
+        0,
+        "the sessions started by the removed passkey were revoked"
+    );
 
     let removed = h
         .audit
         .events()
         .into_iter()
-        .find(
-            |e| matches!(e.kind, AuditEventKind::PasskeyRemoved { user_id } if user_id == user.id),
-        )
-        .expect("a PasskeyRemoved event was emitted");
+        .find(|e| {
+            matches!(
+                e.kind,
+                AuditEventKind::PasskeyRemoved {
+                    user_id,
+                    revoked_sessions: 1,
+                } if user_id == user.id
+            )
+        })
+        .expect("a PasskeyRemoved event was emitted with the revoked session count");
     let Actor::Operator(recorded) = removed.actor else {
         panic!(
             "operator removal must attribute to Actor::Operator, got {:?}",
@@ -266,6 +278,38 @@ async fn operator_remove_passkey_attributes_to_operator_and_sends_operator_copy(
             .iter()
             .any(|e| e.subject == "Security notice: passkey removed"),
         "the self-service passkey-removed copy must never fire on an operator action",
+    );
+}
+
+#[tokio::test]
+async fn operator_remove_passkey_ends_only_that_passkeys_sessions() {
+    let h = Harness::fresh();
+    let user = provision_user(&h, "owner@example.com").await;
+    let first_cred = first_credential_id(&h, user.id).await;
+    let mut second_wa = authenticator();
+    let second_passkey = register_passkey(&h, user.id, &mut second_wa, Some("backup")).await;
+    let second_session = log_in(
+        &h,
+        &mut second_wa,
+        &second_passkey.credential_id,
+        request_context(),
+    )
+    .await;
+    assert_eq!(session_count(&h, user.id).await, 2);
+
+    h.operator
+        .remove_passkey(user.id, &first_cred, operator())
+        .await
+        .expect("operator remove first passkey");
+
+    assert_eq!(session_count(&h, user.id).await, 1);
+    assert!(
+        h.sessions
+            .find_session_by_id(second_session.session.id)
+            .await
+            .expect("find surviving session")
+            .is_some(),
+        "the other passkey's session stays live"
     );
 }
 
@@ -323,7 +367,7 @@ async fn operator_remove_passkey_suppresses_notice_when_policy_off() {
     assert!(
         h.audit.events().iter().any(|e| matches!(
             e.kind,
-            AuditEventKind::PasskeyRemoved { user_id } if user_id == user.id
+            AuditEventKind::PasskeyRemoved { user_id, .. } if user_id == user.id
         )),
         "the removal is still audited under Suppress",
     );

@@ -24,7 +24,7 @@ use crate::reauth::Cleared;
 use crate::relying_party::RelyingParty;
 use crate::security_notice::{SecurityNotice, SecurityNotices};
 use crate::session::{IssuedSession, RequestTransport, SessionContext};
-use crate::session_records::LiveSession;
+use crate::session_records::{LiveSession, SessionRecords};
 use crate::storage::{PasskeyStore, PasskeySummary, StoredPasskey, User, UserId};
 use crate::user_records::{OwnerRefusal, UserRecords};
 
@@ -111,6 +111,7 @@ pub struct RegistrationOutcome {
 #[derive(Clone)]
 pub struct PasskeyManager {
     passkeys: Arc<dyn PasskeyStore>,
+    sessions: SessionRecords,
     registrations: PasskeyRegistrations,
     challenges: PasskeyChallenges,
     assertions: AssertionVerifier,
@@ -130,6 +131,7 @@ impl PasskeyManager {
     ) -> Self {
         Self {
             passkeys: deps.passkeys.clone(),
+            sessions: deps.sessions.clone(),
             registrations,
             challenges: PasskeyChallenges::from_deps(deps, &config),
             assertions: AssertionVerifier::from_deps(deps, config.relying_party.webauthn().clone()),
@@ -313,7 +315,12 @@ impl PasskeyManager {
         actor: Actor,
     ) -> Result<()> {
         let passkey = find_owned_passkey(self.passkeys.as_ref(), user_id, credential_id).await?;
+        // The passkey goes before its sessions; `UserRecords::issue_session` relies on that order.
         self.passkeys.delete_passkey(credential_id).await?;
+        let revoked_sessions = self
+            .sessions
+            .revoke_for_passkey(user_id, credential_id)
+            .await?;
         let passkey_name = passkey.name.as_deref();
         let notice = match actor {
             Actor::Session { .. } | Actor::Subject { .. } => {
@@ -322,7 +329,13 @@ impl PasskeyManager {
             Actor::Operator(_) => SecurityNotice::OperatorRemovedPasskey { passkey_name },
         };
         self.audit
-            .emit(actor, AuditEventKind::PasskeyRemoved { user_id })
+            .emit(
+                actor,
+                AuditEventKind::PasskeyRemoved {
+                    user_id,
+                    revoked_sessions,
+                },
+            )
             .await;
         self.notices.send_to(user_id, notice).await;
         Ok(())

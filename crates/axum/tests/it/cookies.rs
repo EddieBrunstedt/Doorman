@@ -63,10 +63,13 @@ async fn ending_a_session_clears_its_cookie() {
         (Method::POST, "/auth/logout-all"),
         (Method::DELETE, "/auth/user"),
         (Method::DELETE, "/auth/sessions/{current}"),
+        (Method::DELETE, "/auth/passkey/{passkey}"),
     ] {
         let app = always_sliding_app();
         let session = app.session_as(Client::Browser, "alice@example.com").await;
-        let target = path.replace("{current}", &session.session.id.0.to_string());
+        let target = path
+            .replace("{current}", &session.session.id.0.to_string())
+            .replace("{passkey}", &session.session.credential_id);
 
         let reply = app
             .call(method.clone(), &target)
@@ -284,6 +287,10 @@ impl SessionStore for UnavailableSessionStore {
         _: UserId,
         _: Option<SessionId>,
     ) -> StorageResult<u64> {
+        unavailable()
+    }
+
+    async fn delete_sessions_for_passkey(&self, _: UserId, _: &[u8]) -> StorageResult<u64> {
         unavailable()
     }
 

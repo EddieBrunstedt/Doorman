@@ -73,9 +73,11 @@ pub(crate) async fn records_hold_values_at_core_limits(stores: &RecordStores) {
 pub(crate) async fn expiring_hold_values_at_core_limits(stores: &ExpiringStores) {
     for (i, filler) in FILLERS.into_iter().enumerate() {
         let user_id = UserId::new();
+        let credential_id: Vec<u8> = (0..MAX_CREDENTIAL_ID_LEN).map(|b| (b + i) as u8).collect();
         let session = Session {
             id: SessionId::new(),
             user_id,
+            credential_id,
             token_hash: hash_token(&format!("session-at-limits-{i}")),
             transport: SessionTransport::Cookie,
             created_at: present(),

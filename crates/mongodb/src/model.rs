@@ -185,9 +185,11 @@ pub(crate) fn user_from_doc(doc: &Document) -> StorageResult<User> {
 
 pub(crate) fn session_to_doc(session: &Session) -> Document {
     let token_hash_bin = to_binary(session.token_hash.0.to_vec());
+    let credential_id_bin = to_binary(session.credential_id.clone());
     let mut doc = doc! {
         "_id": session_id_str(session.id),
         "user_id": session.user_id.0.to_string(),
+        "credential_id": credential_id_bin,
         "token_hash": token_hash_bin,
         "transport": session_transport_to_str(&session.transport),
         "created_at": to_bson_dt(session.created_at),
@@ -218,6 +220,7 @@ pub(crate) fn session_from_doc(doc: &Document) -> StorageResult<Session> {
     Ok(Session {
         id: SessionId(get_uuid(doc, "_id")?),
         user_id: UserId(get_uuid(doc, "user_id")?),
+        credential_id: get_bytes(doc, "credential_id")?,
         token_hash: get_token_hash(doc, "token_hash")?,
         transport: session_transport_from_parts(
             &get_str(doc, "transport")?,

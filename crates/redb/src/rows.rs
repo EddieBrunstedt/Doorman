@@ -177,6 +177,7 @@ impl Stored for StoredPasskey {
 pub(crate) struct SessionRow {
     id: Uuid,
     user_id: Uuid,
+    credential_id: Hex<Vec<u8>>,
     token_hash: Hex<[u8; 32]>,
     transport: String,
     dpop_jkt: Option<Hex<[u8; 32]>>,
@@ -195,6 +196,7 @@ impl Stored for Session {
         let Session {
             id,
             user_id,
+            credential_id,
             token_hash,
             transport,
             created_at,
@@ -207,6 +209,7 @@ impl Stored for Session {
         SessionRow {
             id: id.0,
             user_id: user_id.0,
+            credential_id: Hex(credential_id.clone()),
             token_hash: Hex(token_hash.0),
             transport: session_transport_to_str(transport).to_owned(),
             dpop_jkt: transport.dpop_jkt().map(|JwkThumbprint(jkt)| Hex(jkt)),
@@ -224,6 +227,7 @@ impl Stored for Session {
         Ok(Session {
             id: SessionId(row.id),
             user_id: UserId(row.user_id),
+            credential_id: row.credential_id.0,
             token_hash: TokenHash(row.token_hash.0),
             transport: session_transport_from_parts(&row.transport, jkt)?,
             created_at: row.created_at,
@@ -520,6 +524,7 @@ mod tests {
             json!({
                 "id": SESSION_ID,
                 "user_id": USER_ID,
+                "credential_id": "c0ffee",
                 "token_hash": "ab".repeat(32),
                 "transport": "cookie",
                 "dpop_jkt": null,
@@ -533,6 +538,7 @@ mod tests {
             Session {
                 id: SessionId(uuid(SESSION_ID)),
                 user_id: UserId(uuid(USER_ID)),
+                credential_id: vec![0xc0, 0xff, 0xee],
                 token_hash: TokenHash([0xab; 32]),
                 transport: SessionTransport::Cookie,
                 created_at: at(CREATED),
@@ -547,6 +553,7 @@ mod tests {
             json!({
                 "id": SESSION_ID,
                 "user_id": USER_ID,
+                "credential_id": "c0ffee",
                 "token_hash": "ab".repeat(32),
                 "transport": "dpop",
                 "dpop_jkt": "cd".repeat(32),
@@ -560,6 +567,7 @@ mod tests {
             Session {
                 id: SessionId(uuid(SESSION_ID)),
                 user_id: UserId(uuid(USER_ID)),
+                credential_id: vec![0xc0, 0xff, 0xee],
                 token_hash: TokenHash([0xab; 32]),
                 transport: SessionTransport::Dpop {
                     jkt: JwkThumbprint([0xcd; 32]),

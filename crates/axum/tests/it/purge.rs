@@ -32,6 +32,7 @@ async fn session_expiring_at(storage: &Storage, tag: u8, expires_at: DateTime<Ut
         .create_session(Session {
             id,
             user_id: UserId::new(),
+            credential_id: vec![tag; 16],
             token_hash: TokenHash([tag; 32]),
             transport: SessionTransport::Cookie,
             created_at: start() - chrono::Duration::hours(2),
