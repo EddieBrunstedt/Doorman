@@ -1,7 +1,7 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::storage::{Session, SessionId, SessionStore, TokenHash, UserId};
+use jiff::Timestamp;
 use redb::WriteTransaction;
 
 use crate::db::{self, RedbHandle};
@@ -14,7 +14,7 @@ impl Expiring for Session {
         self.id.to_string()
     }
 
-    fn deadline(&self) -> DateTime<Utc> {
+    fn deadline(&self) -> Timestamp {
         self.expires_at
     }
 
@@ -58,8 +58,8 @@ impl SessionStore for RedbSessionStore {
     async fn touch_session(
         &self,
         id: SessionId,
-        last_used_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        last_used_at: Timestamp,
+        expires_at: Timestamp,
     ) -> StorageResult<()> {
         self.handle
             .write(move |wtxn| {
@@ -140,7 +140,7 @@ impl SessionStore for RedbSessionStore {
             .await
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         self.handle
             .write(move |wtxn| Writer::<Session>::open(wtxn)?.purge(now))
             .await

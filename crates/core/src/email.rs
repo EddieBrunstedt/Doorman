@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 #[cfg(feature = "file-email")]
-use chrono::Utc;
+use jiff::Timestamp;
 #[cfg(feature = "file-email")]
 use tokio::fs;
 #[cfg(feature = "file-email")]
@@ -113,7 +113,7 @@ impl FileEmailSender {
 impl EmailSender for FileEmailSender {
     async fn send(&self, email: Email) -> EmailResult<()> {
         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
-        let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
+        let stamp = Timestamp::now().strftime("%Y%m%dT%H%M%S%.3fZ");
         let path = self.dir.join(format!("{stamp}-{seq:06}.eml"));
 
         let mut buf = String::new();
@@ -502,7 +502,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "doorman-file-email-{}-{}",
             std::process::id(),
-            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+            Timestamp::now().as_nanosecond()
         ));
         fs::create_dir_all(&dir).await.expect("mkdir");
         let sender = FileEmailSender::new(&dir);

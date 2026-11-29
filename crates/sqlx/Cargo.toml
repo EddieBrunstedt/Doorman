@@ -14,8 +14,8 @@ description = "SQLx-backed storage adapter for the doorman authentication librar
 [features]
 default = []
 sqlite = ["sqlx/sqlite"]
-postgres = ["sqlx/postgres"]
-mysql = ["sqlx/mysql"]
+postgres = ["sqlx/postgres", "sqlx/time", "dep:time"]
+mysql = ["sqlx/mysql", "sqlx/time", "dep:time"]
 
 [lints]
 workspace = true
@@ -25,9 +25,10 @@ all-features = true
 
 [dependencies]
 async-trait.workspace = true
-chrono.workspace = true
 doorman-core = { path = "../core", version = "0.1.0" }
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "chrono", "uuid", "macros", "migrate"] }
+jiff.workspace = true
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "uuid", "macros", "migrate"] }
+time = { version = "0.3", default-features = false, optional = true }
 uuid.workspace = true
 
 [dev-dependencies]

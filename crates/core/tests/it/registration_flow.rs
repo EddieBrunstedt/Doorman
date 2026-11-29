@@ -417,7 +417,7 @@ async fn finish(
 // Ready to make the call that starts a registration.
 enum Starter {
     Link(Link, String),
-    Session(ResolvedSession),
+    Session(Box<ResolvedSession>),
 }
 
 impl Starter {
@@ -428,7 +428,7 @@ impl Starter {
             Started::AddPasskey => {
                 let user = provision_user(h, "alice@example.com").await;
                 let session = session_for(h, &user).await;
-                return (user, Starter::Session(session));
+                return (user, Starter::Session(Box::new(session)));
             }
         };
         let (user, token) = link.issue(h).await;

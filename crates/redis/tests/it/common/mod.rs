@@ -1,10 +1,10 @@
-use chrono::{DateTime, Duration, Utc};
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
     EmailLink, EmailLinkPurpose, ExpiringStores, RegistrationPurpose, Session, SessionId,
     SessionTransport, StoredPasskeyRegistration, UserId,
 };
 use doorman_redis::{ConnectError, Namespace, RedisStorage};
+use jiff::{SignedDuration, Timestamp};
 use redis::aio::MultiplexedConnection;
 use testcontainers_modules::redis::Redis;
 use testcontainers_modules::testcontainers::core::{CmdWaitFor, ExecCommand, IntoContainerPort};
@@ -110,15 +110,15 @@ fn glob_escape(text: &str) -> String {
     escaped
 }
 
-pub fn session(user_id: UserId, token: &str, expires_at: DateTime<Utc>) -> Session {
+pub fn session(user_id: UserId, token: &str, expires_at: Timestamp) -> Session {
     Session {
         id: SessionId::new(),
         user_id,
         credential_id: b"cred".to_vec(),
         token_hash: hash_token(token),
         transport: SessionTransport::Cookie,
-        created_at: Utc::now(),
-        last_used_at: Utc::now(),
+        created_at: Timestamp::now(),
+        last_used_at: Timestamp::now(),
         expires_at,
         ip: "192.0.2.1".parse().expect("client IP"),
         user_agent: None,
@@ -126,14 +126,14 @@ pub fn session(user_id: UserId, token: &str, expires_at: DateTime<Utc>) -> Sessi
     }
 }
 
-pub fn registration(user_id: UserId, expires_at: DateTime<Utc>) -> StoredPasskeyRegistration {
+pub fn registration(user_id: UserId, expires_at: Timestamp) -> StoredPasskeyRegistration {
     StoredPasskeyRegistration {
         token_hash: hash_token(&Uuid::new_v4().to_string()),
         purpose: RegistrationPurpose::Signup,
         user_id,
         state: b"registration-state".to_vec(),
         owner_email: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         expires_at,
         recovery_cool_down_until: None,
     }
@@ -147,8 +147,8 @@ pub fn link(user_id: UserId, token: &str) -> EmailLink {
         owner_email: None,
         new_email: None,
         session_id: None,
-        created_at: Utc::now(),
-        expires_at: Utc::now() + Duration::hours(1),
+        created_at: Timestamp::now(),
+        expires_at: Timestamp::now() + SignedDuration::from_hours(1),
     }
 }
 

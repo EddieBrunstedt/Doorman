@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::audit::RedemptionFailureReason::{
     EmailChanged, Expired, Malformed, SignupFinished, SignupUnfinished, Unknown, UserDisabled,
@@ -20,7 +20,7 @@ pub(crate) trait SingleUseSecret {
     type Purpose: PartialEq + Copy;
     fn secret(purpose: Self::Purpose) -> SecretKind;
     fn purpose(&self) -> Self::Purpose;
-    fn expires_at(&self) -> DateTime<Utc>;
+    fn expires_at(&self) -> Timestamp;
 }
 
 pub(crate) trait OwnedSecret: SingleUseSecret {
@@ -44,7 +44,7 @@ impl SingleUseSecret for EmailLink {
         self.purpose
     }
 
-    fn expires_at(&self) -> DateTime<Utc> {
+    fn expires_at(&self) -> Timestamp {
         self.expires_at
     }
 }
@@ -77,7 +77,7 @@ impl SingleUseSecret for StoredPasskeyRegistration {
         self.purpose
     }
 
-    fn expires_at(&self) -> DateTime<Utc> {
+    fn expires_at(&self) -> Timestamp {
         self.expires_at
     }
 }
@@ -115,7 +115,7 @@ impl SingleUseSecret for StoredPasskeyAuthentication {
         self.purpose
     }
 
-    fn expires_at(&self) -> DateTime<Utc> {
+    fn expires_at(&self) -> Timestamp {
         self.expires_at
     }
 }

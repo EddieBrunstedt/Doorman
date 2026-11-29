@@ -1,7 +1,7 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::storage::{EmailLink, EmailLinkStore, TokenHash, UserId};
+use jiff::Timestamp;
 
 use crate::db::{self, RedbHandle};
 use crate::expiring::{Expiring, Family, Writer};
@@ -13,7 +13,7 @@ impl Expiring for EmailLink {
         db::token_hash_hex(&self.token_hash)
     }
 
-    fn deadline(&self) -> DateTime<Utc> {
+    fn deadline(&self) -> Timestamp {
         self.expires_at
     }
 
@@ -71,7 +71,7 @@ impl EmailLinkStore for RedbEmailLinkStore {
             .await
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         self.handle
             .write(move |wtxn| Writer::<EmailLink>::open(wtxn)?.purge(now))
             .await

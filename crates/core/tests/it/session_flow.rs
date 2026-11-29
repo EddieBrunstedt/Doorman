@@ -1,7 +1,6 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use chrono::Duration as ChronoDuration;
 use doorman_core::audit::{Actor, AuditEventKind};
 use doorman_core::clock::Clock;
 use doorman_core::destructive::{CurrentSession, DestructiveAction};
@@ -15,6 +14,7 @@ use doorman_core::storage::{
     PasskeyStore, SessionId, SessionStore, SessionTransport, User, UserId, UserStore,
 };
 use doorman_test_support::{lifetime, request_context};
+use jiff::SignedDuration;
 use webauthn_rs::prelude::CreationChallengeResponse;
 
 use crate::common::{
@@ -41,7 +41,7 @@ async fn session_exists(h: &Harness, id: SessionId) -> bool {
 }
 
 async fn in_cool_down(h: &Harness, user: &User) -> ResolvedSession {
-    session_in_cool_down_for(h, user, h.clock.now() + ChronoDuration::minutes(10)).await
+    session_in_cool_down_for(h, user, h.clock.now() + SignedDuration::from_mins(10)).await
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -152,7 +152,7 @@ impl SessionEnd {
                 .log_out(session, request_context())
                 .await
                 .expect("log out"),
-            Self::Expired => h.clock.advance(ChronoDuration::hours(2)),
+            Self::Expired => h.clock.advance(SignedDuration::from_hours(2)),
         }
     }
 }
@@ -285,11 +285,11 @@ async fn session_cap_evicts_oldest_active_session_for_that_user() {
 
     let mut alice = logged_in_user(&h, "alice@example.com").await;
     let first = alice.session.clone();
-    h.clock.advance(ChronoDuration::seconds(1));
+    h.clock.advance(SignedDuration::from_secs(1));
     let bob = logged_in_user(&h, "bob@example.com").await;
-    h.clock.advance(ChronoDuration::seconds(1));
+    h.clock.advance(SignedDuration::from_secs(1));
     let second = alice.log_in_again(&h).await;
-    h.clock.advance(ChronoDuration::seconds(1));
+    h.clock.advance(SignedDuration::from_secs(1));
     let third = alice.log_in_again(&h).await;
 
     let mut alice_ids: Vec<SessionId> = h
@@ -336,9 +336,9 @@ async fn session_cap_in_recovery_cool_down_evicts_only_sessions_in_it() {
         })
         .build();
     let mut alice = logged_in_user(&h, "alice@example.com").await;
-    h.clock.advance(ChronoDuration::seconds(1));
+    h.clock.advance(SignedDuration::from_secs(1));
     let second = alice.log_in_again(&h).await;
-    h.clock.advance(ChronoDuration::seconds(1));
+    h.clock.advance(SignedDuration::from_secs(1));
 
     h.recovery
         .request_recovery("alice@example.com", request_context())
@@ -373,7 +373,7 @@ async fn session_cap_in_recovery_cool_down_evicts_only_sessions_in_it() {
         )
         .await
         .expect("finish recovery");
-    h.clock.advance(ChronoDuration::seconds(1));
+    h.clock.advance(SignedDuration::from_secs(1));
     let login = log_in(
         &h,
         &mut recovered,
@@ -392,7 +392,7 @@ async fn session_cap_in_recovery_cool_down_evicts_only_sessions_in_it() {
         assert_eq!(session_exists(&h, session).await, kept, "{case}");
     }
 
-    h.clock.advance(ChronoDuration::seconds(1));
+    h.clock.advance(SignedDuration::from_secs(1));
     alice.log_in_again(&h).await;
     assert_eq!(
         session_count(&h, alice.user.id).await,
@@ -420,7 +420,7 @@ async fn list_returns_only_the_users_live_sessions() {
     expected.sort_by_key(|id| id.0);
     assert_eq!(ids, expected, "list returns only Alice's sessions");
 
-    h.clock.advance(ChronoDuration::seconds(120));
+    h.clock.advance(SignedDuration::from_secs(120));
     let fresh = alice.log_in_again(&h).await;
 
     let listed_after = h
@@ -441,10 +441,10 @@ async fn the_core_purges_only_rows_expired_at_its_own_clock() {
     let h = harness_with_lifetime(Duration::from_secs(60));
 
     let short = logged_in_user(&h, "short@example.com").await.session;
-    h.clock.advance(ChronoDuration::seconds(30));
+    h.clock.advance(SignedDuration::from_secs(30));
     let long = logged_in_user(&h, "long@example.com").await.session;
 
-    h.clock.advance(ChronoDuration::seconds(45));
+    h.clock.advance(SignedDuration::from_secs(45));
     let summary = h.another_process().purge_expired().await;
     assert_eq!(summary.sessions.expect("purge sessions"), 1);
     assert!(!session_exists(&h, short.session.id).await);
@@ -784,7 +784,7 @@ async fn bulk_revocations_are_refused_during_recovery_cool_down() {
         );
         assert_eq!(h.email.sent().len(), mail_before, "{action:?}: no notice");
 
-        h.clock.advance(ChronoDuration::minutes(11));
+        h.clock.advance(SignedDuration::from_mins(11));
         action
             .run(&h, &current)
             .await
@@ -930,9 +930,9 @@ async fn a_session_is_in_recovery_cool_down_only_before_its_deadline() {
     let alice = logged_in_user(&h, "alice@example.com").await;
     let now = h.clock.now();
     for (until, in_cool_down) in [
-        (now + ChronoDuration::minutes(10), true),
+        (now + SignedDuration::from_mins(10), true),
         (now, false),
-        (now - ChronoDuration::seconds(1), false),
+        (now - SignedDuration::from_secs(1), false),
     ] {
         let session = session_in_cool_down_for(&h, &alice.user, until).await;
         assert_eq!(

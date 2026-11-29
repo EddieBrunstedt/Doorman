@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::error::{StorageError, StorageResult};
 use crate::storage::ExpiringStores;
@@ -35,7 +35,7 @@ impl PurgeSummary {
 }
 
 impl ExpiringStores {
-    pub async fn purge_all_expired(&self, now: DateTime<Utc>) -> PurgeSummary {
+    pub async fn purge_all_expired(&self, now: Timestamp) -> PurgeSummary {
         // In sequence: SQLite and redb admit one writer at a time.
         PurgeSummary {
             sessions: self.sessions.purge_expired(now).await,
@@ -75,8 +75,8 @@ mod tests {
         async fn touch_session(
             &self,
             _: SessionId,
-            _: DateTime<Utc>,
-            _: DateTime<Utc>,
+            _: Timestamp,
+            _: Timestamp,
         ) -> StorageResult<()> {
             unavailable()
         }
@@ -112,27 +112,27 @@ mod tests {
             unavailable()
         }
 
-        async fn purge_expired(&self, _: DateTime<Utc>) -> StorageResult<u64> {
+        async fn purge_expired(&self, _: Timestamp) -> StorageResult<u64> {
             unavailable()
         }
     }
 
-    fn ts(secs: i64) -> DateTime<Utc> {
-        DateTime::<Utc>::from_timestamp(secs, 0).expect("valid timestamp")
+    fn ts(secs: i64) -> Timestamp {
+        Timestamp::from_second(secs).expect("valid timestamp")
     }
 
-    async fn seed(stores: &ExpiringStores, user_id: UserId, now: DateTime<Utc>) {
-        let expired = now - chrono::Duration::hours(1);
-        let live = now + chrono::Duration::hours(1);
+    async fn seed(stores: &ExpiringStores, user_id: UserId, now: Timestamp) {
+        let expired = now - jiff::SignedDuration::from_hours(1);
+        let live = now + jiff::SignedDuration::from_hours(1);
 
-        let mk_session = |tag: u8, expires_at: DateTime<Utc>| Session {
+        let mk_session = |tag: u8, expires_at: Timestamp| Session {
             id: SessionId::new(),
             user_id,
             credential_id: vec![tag; 16],
             token_hash: TokenHash([tag; 32]),
             transport: SessionTransport::Cookie,
-            created_at: now - chrono::Duration::hours(2),
-            last_used_at: now - chrono::Duration::hours(2),
+            created_at: now - jiff::SignedDuration::from_hours(2),
+            last_used_at: now - jiff::SignedDuration::from_hours(2),
             expires_at,
             ip: "192.0.2.1".parse().expect("ip"),
             user_agent: None,
@@ -149,14 +149,14 @@ mod tests {
             .await
             .expect("live session");
 
-        let mk_token = |tag: u8, purpose, expires_at: DateTime<Utc>| EmailLink {
+        let mk_token = |tag: u8, purpose, expires_at: Timestamp| EmailLink {
             token_hash: TokenHash([tag; 32]),
             user_id,
             purpose,
             owner_email: None,
             new_email: None,
             session_id: None,
-            created_at: now - chrono::Duration::hours(2),
+            created_at: now - jiff::SignedDuration::from_hours(2),
             expires_at,
         };
         stores
@@ -170,13 +170,13 @@ mod tests {
             .await
             .expect("live token");
 
-        let mk_reg = |tag: u8, expires_at: DateTime<Utc>| StoredPasskeyRegistration {
+        let mk_reg = |tag: u8, expires_at: Timestamp| StoredPasskeyRegistration {
             token_hash: TokenHash([tag; 32]),
             purpose: RegistrationPurpose::AddPasskey,
             user_id,
             state: vec![1, 2, 3],
             owner_email: None,
-            created_at: now - chrono::Duration::hours(2),
+            created_at: now - jiff::SignedDuration::from_hours(2),
             expires_at,
             recovery_cool_down_until: None,
         };
@@ -195,7 +195,7 @@ mod tests {
             token_hash: TokenHash([9; 32]),
             purpose: AuthenticationPurpose::Login,
             state: vec![4, 5, 6],
-            created_at: now - chrono::Duration::hours(2),
+            created_at: now - jiff::SignedDuration::from_hours(2),
             expires_at: expired,
         };
         stores

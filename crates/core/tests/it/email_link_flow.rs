@@ -1,4 +1,3 @@
-use chrono::Duration as ChronoDuration;
 use doorman_core::audit::{
     AuditEventKind, RecoveryFailureReason, RedemptionFailureReason, SecretKind, SignupFailureReason,
 };
@@ -7,6 +6,7 @@ use doorman_core::destructive::DestructiveAction;
 use doorman_core::error::Error;
 use doorman_core::storage::{User, UserId, UserStatus, UserStore};
 use doorman_test_support::request_context;
+use jiff::SignedDuration;
 
 use crate::common::{
     Harness, LOCK_OUTS, LockOut, RECOVERY_URL, SIGNUP_URL, USER_URL, kinds, locked_out_during,
@@ -221,7 +221,7 @@ async fn an_expired_link_is_refused_without_an_email() {
         let h = Harness::fresh();
         let (owner, token) = link.issue(&h).await;
         let mail_before = h.email.sent().len();
-        h.clock.advance(ChronoDuration::minutes(16));
+        h.clock.advance(SignedDuration::from_mins(16));
 
         let err = link.redeem(&h, &token).await.expect_err("expired");
 

@@ -1,6 +1,6 @@
-use chrono::{DateTime, Duration, Utc};
 use doorman_core::session::hash_token;
 use doorman_core::storage::{ExpiringStores, Session, SessionId, SessionTransport, UserId};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::fixtures::{RACERS, REVOKE_ROUNDS, days, dpop, present};
 
@@ -14,7 +14,7 @@ pub(crate) async fn sessions_crud_and_queries(stores: &ExpiringStores) {
               owner: UserId,
               credential_id: &[u8],
               transport: SessionTransport,
-              cool_down: Option<DateTime<Utc>>| Session {
+              cool_down: Option<Timestamp>| Session {
         id: SessionId::new(),
         user_id: owner,
         credential_id: credential_id.to_vec(),
@@ -22,7 +22,7 @@ pub(crate) async fn sessions_crud_and_queries(stores: &ExpiringStores) {
         transport,
         created_at: now,
         last_used_at: now,
-        expires_at: now + Duration::hours(1),
+        expires_at: now + SignedDuration::from_hours(1),
         ip: "203.0.113.1".parse().expect("client IP"),
         user_agent: Some("agent".into()),
         recovery_cool_down_until: cool_down,
@@ -63,7 +63,7 @@ pub(crate) async fn sessions_crud_and_queries(stores: &ExpiringStores) {
         SessionTransport::Cookie,
         None,
     );
-    let cool_down_until = now + Duration::hours(24);
+    let cool_down_until = now + SignedDuration::from_hours(24);
     let with_cool_down = mk(
         "cool-down",
         user_id,
@@ -218,9 +218,9 @@ pub(crate) async fn sessions_purge_expired(stores: &ExpiringStores) {
         credential_id: b"cred-expired".to_vec(),
         token_hash: hash_token("expired-session"),
         transport: SessionTransport::Cookie,
-        created_at: now - Duration::hours(2),
-        last_used_at: now - Duration::hours(2),
-        expires_at: now - Duration::hours(1),
+        created_at: now - SignedDuration::from_hours(2),
+        last_used_at: now - SignedDuration::from_hours(2),
+        expires_at: now - SignedDuration::from_hours(1),
         ip: "192.0.2.1".parse().expect("client IP"),
         user_agent: None,
         recovery_cool_down_until: None,
@@ -233,7 +233,7 @@ pub(crate) async fn sessions_purge_expired(stores: &ExpiringStores) {
         transport: SessionTransport::Cookie,
         created_at: now,
         last_used_at: now,
-        expires_at: now + Duration::hours(1),
+        expires_at: now + SignedDuration::from_hours(1),
         ip: "192.0.2.1".parse().expect("client IP"),
         user_agent: None,
         recovery_cool_down_until: None,

@@ -1,7 +1,6 @@
 use crate::common;
 
 use crate::common::Backend;
-use chrono::{DateTime, Duration, Utc};
 use doorman_core::encoding::hex;
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
@@ -9,9 +8,10 @@ use doorman_core::storage::{
     SessionId, SessionTransport, StoredPasskeyAuthentication, StoredPasskeyRegistration,
     UsedDpopProof, UserId,
 };
+use jiff::{SignedDuration, Timestamp};
 use redis::aio::MultiplexedConnection;
 
-fn session(token: &str, now: DateTime<Utc>, expires_at: DateTime<Utc>) -> Session {
+fn session(token: &str, now: Timestamp, expires_at: Timestamp) -> Session {
     Session {
         id: SessionId::new(),
         user_id: UserId::new(),
@@ -37,9 +37,13 @@ async fn expire_time(conn: &mut MultiplexedConnection, key: String) -> i64 {
 
 async fn run_every_row_expires_at_its_deadline(backend: Backend) {
     let (_node, stores, mut raw, namespace) = common::stores_with_raw(backend).await;
-    let now = Utc::now();
+    let now = Timestamp::now();
 
-    let created = session("native-expiry-session", now, now + Duration::hours(1));
+    let created = session(
+        "native-expiry-session",
+        now,
+        now + SignedDuration::from_hours(1),
+    );
     let session_key = common::key(&namespace, &format!("session:{}", created.id.0));
     let hash_key = common::key(
         &namespace,
@@ -53,12 +57,12 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
     for key in [&session_key, &hash_key] {
         assert_eq!(
             expire_time(&mut raw, key.clone()).await,
-            created.expires_at.timestamp_millis(),
+            created.expires_at.as_millisecond(),
             "{key} expires at the session's deadline",
         );
     }
 
-    let slid = now + Duration::hours(2);
+    let slid = now + SignedDuration::from_hours(2);
     stores
         .sessions
         .touch_session(created.id, now, slid)
@@ -67,7 +71,7 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
     for key in [&session_key, &hash_key] {
         assert_eq!(
             expire_time(&mut raw, key.clone()).await,
-            slid.timestamp_millis(),
+            slid.as_millisecond(),
             "{key} expires at the slid deadline",
         );
     }
@@ -80,7 +84,7 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
         new_email: None,
         session_id: None,
         created_at: now,
-        expires_at: now + Duration::minutes(30),
+        expires_at: now + SignedDuration::from_mins(30),
     };
     stores
         .email_links
@@ -96,13 +100,13 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
             )
         )
         .await,
-        link.expires_at.timestamp_millis(),
+        link.expires_at.as_millisecond(),
         "the email link expires at its deadline",
     );
     let shorter = EmailLink {
         token_hash: hash_token("native-expiry-shorter-link"),
         purpose: EmailLinkPurpose::Recovery,
-        expires_at: now + Duration::minutes(10),
+        expires_at: now + SignedDuration::from_mins(10),
         ..link.clone()
     };
     stores
@@ -116,7 +120,7 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
             common::key(&namespace, &format!("user:{}:email_links", link.user_id.0))
         )
         .await,
-        link.expires_at.timestamp_millis(),
+        link.expires_at.as_millisecond(),
         "the owner's links expire with its longest-lived link",
     );
 
@@ -127,7 +131,7 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
         state: b"registration-state".to_vec(),
         owner_email: None,
         created_at: now,
-        expires_at: now + Duration::minutes(5),
+        expires_at: now + SignedDuration::from_mins(5),
         recovery_cool_down_until: None,
     };
     stores
@@ -144,7 +148,7 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
             )
         )
         .await,
-        registration.expires_at.timestamp_millis(),
+        registration.expires_at.as_millisecond(),
         "the passkey registration expires at its deadline",
     );
 
@@ -153,7 +157,7 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
         purpose: AuthenticationPurpose::Login,
         state: b"authentication-state".to_vec(),
         created_at: now,
-        expires_at: now + Duration::minutes(4),
+        expires_at: now + SignedDuration::from_mins(4),
     };
     stores
         .passkey_challenges
@@ -169,13 +173,13 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
             )
         )
         .await,
-        authentication.expires_at.timestamp_millis(),
+        authentication.expires_at.as_millisecond(),
         "the passkey authentication expires at its deadline",
     );
 
     let proof = UsedDpopProof {
         id: DpopProofId(hash_token("native-expiry-proof").0),
-        expires_at: now + Duration::minutes(1),
+        expires_at: now + SignedDuration::from_mins(1),
     };
     assert!(
         stores
@@ -190,19 +194,19 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
             common::key(&namespace, &format!("dpop_proof:{}", hex(&proof.id.0)))
         )
         .await,
-        proof.expires_at.timestamp_millis(),
+        proof.expires_at.as_millisecond(),
         "the used DPoP proof expires at its deadline",
     );
 }
 
 async fn run_a_session_written_past_its_deadline_is_gone_at_once(backend: Backend) {
     let (_node, stores, _raw, _namespace) = common::stores_with_raw(backend).await;
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     let expired = session(
         "native-expiry-past",
-        now - Duration::hours(2),
-        now - Duration::hours(1),
+        now - SignedDuration::from_hours(2),
+        now - SignedDuration::from_hours(1),
     );
     stores
         .sessions

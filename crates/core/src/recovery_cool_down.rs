@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::error::{Error, Result};
 use crate::recovery::CoolDownLength;
@@ -6,20 +6,20 @@ use crate::session::ResolvedSession;
 use crate::storage::{SessionSummary, StoredPasskey, StoredPasskeyRegistration};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct RecoveryCoolDown(Option<DateTime<Utc>>);
+pub(crate) struct RecoveryCoolDown(Option<Timestamp>);
 
 impl RecoveryCoolDown {
     pub(crate) const NONE: Self = Self(None);
 
-    pub(crate) fn start(now: DateTime<Utc>, length: CoolDownLength) -> Self {
+    pub(crate) fn start(now: Timestamp, length: CoolDownLength) -> Self {
         Self(Some(length.get().ends(now)))
     }
 
-    pub(crate) fn of_session(session: &SessionSummary, now: DateTime<Utc>) -> Self {
+    pub(crate) fn of_session(session: &SessionSummary, now: Timestamp) -> Self {
         Self(session.recovery_cool_down_until).in_force(now)
     }
 
-    pub(crate) fn of_passkey(passkey: &StoredPasskey, now: DateTime<Utc>) -> Self {
+    pub(crate) fn of_passkey(passkey: &StoredPasskey, now: Timestamp) -> Self {
         Self(passkey.recovery_cool_down_until).in_force(now)
     }
 
@@ -31,7 +31,7 @@ impl RecoveryCoolDown {
         Self(self.0.max(other.0))
     }
 
-    pub(crate) fn until(self) -> Option<DateTime<Utc>> {
+    pub(crate) fn until(self) -> Option<Timestamp> {
         self.0
     }
 
@@ -45,7 +45,7 @@ impl RecoveryCoolDown {
     // A passkey in cool-down would otherwise clear a destructive action for a session outside it.
     pub(crate) fn refuse_reauthentication(
         passkeys: Vec<StoredPasskey>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Vec<StoredPasskey>> {
         let allowed: Vec<StoredPasskey> = passkeys
             .into_iter()
@@ -62,7 +62,7 @@ impl RecoveryCoolDown {
     pub(crate) fn evictable_by(
         self,
         sessions: Vec<SessionSummary>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Vec<SessionSummary> {
         if self == Self::NONE {
             return sessions;
@@ -73,7 +73,7 @@ impl RecoveryCoolDown {
             .collect()
     }
 
-    fn in_force(self, now: DateTime<Utc>) -> Self {
+    fn in_force(self, now: Timestamp) -> Self {
         Self(self.0.filter(|&until| now < until))
     }
 }

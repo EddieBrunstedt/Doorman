@@ -1,21 +1,19 @@
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use doorman_core::error::{StorageErrorKind, StorageResult};
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
     EmailLink, EmailLinkPurpose, JwkThumbprint, SessionTransport, StoredPasskey, User, UserId,
     UserStatus,
 };
+use jiff::{SignedDuration, Timestamp};
 
 // After any real date a run happens on: a backend that expires rows by its own
 // clock must not drop a fixture before the check reaches it.
-pub(crate) fn present() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0)
-        .single()
-        .expect("valid timestamp")
+pub(crate) fn present() -> Timestamp {
+    "2100-01-01T00:00:00Z".parse().expect("valid timestamp")
 }
 
-pub(crate) fn days(n: i64) -> DateTime<Utc> {
-    present() + Duration::days(n)
+pub(crate) fn days(n: i64) -> Timestamp {
+    present() + SignedDuration::from_hours(n * 24)
 }
 
 #[track_caller]
@@ -68,7 +66,7 @@ pub(crate) fn link(raw: &str, user_id: UserId, purpose: EmailLinkPurpose) -> Ema
 pub(crate) fn passkey(
     user_id: UserId,
     credential_id: &[u8],
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 ) -> StoredPasskey {
     StoredPasskey {
         credential_id: credential_id.to_vec(),

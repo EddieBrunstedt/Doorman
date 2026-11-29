@@ -1,8 +1,8 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use doorman_core::encoding::purpose_to_str;
 use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::storage::{EmailLink, EmailLinkStore, TokenHash, UserId};
+use jiff::Timestamp;
 
 use crate::client::RedisClient;
 use crate::keys::{self, Family, Ownership};
@@ -19,7 +19,7 @@ impl Expiring for EmailLink {
         keys::token_hash_hex(&self.token_hash)
     }
 
-    fn deadline(&self) -> DateTime<Utc> {
+    fn deadline(&self) -> Timestamp {
         self.expires_at
     }
 
@@ -63,7 +63,7 @@ impl EmailLinkStore for RedisEmailLinkStore {
         self.table.delete_owned(user_id, None).await
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         self.table.purge(now).await
     }
 }

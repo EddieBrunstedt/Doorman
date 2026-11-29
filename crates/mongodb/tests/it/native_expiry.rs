@@ -1,4 +1,3 @@
-use chrono::{DateTime, Duration, Utc};
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
     AuthenticationPurpose, DpopProofId, EmailLink, EmailLinkPurpose, RegistrationPurpose, Session,
@@ -6,6 +5,7 @@ use doorman_core::storage::{
     UsedDpopProof, UserId,
 };
 use doorman_mongodb::MongoDbStorage;
+use jiff::{SignedDuration, Timestamp};
 use mongodb::Database;
 use mongodb::bson::{Bson, Document, doc};
 use testcontainers_modules::mongo::Mongo;
@@ -40,8 +40,8 @@ async fn stored_expires_at(db: &Database, collection: &str, filter: Document) ->
         .expect("expires_at field")
 }
 
-fn bson_date(at: DateTime<Utc>) -> Bson {
-    Bson::DateTime(mongodb::bson::DateTime::from_millis(at.timestamp_millis()))
+fn bson_date(at: Timestamp) -> Bson {
+    Bson::DateTime(mongodb::bson::DateTime::from_millis(at.as_millisecond()))
 }
 
 #[tokio::test]
@@ -61,7 +61,7 @@ async fn every_row_expires_at_its_deadline() {
     let db = client.database("doorman_native_expiry");
     let storage = MongoDbStorage::new(db.clone()).await.expect("open storage");
     let stores = storage.expiring();
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     for collection in [
         "sessions",
@@ -85,7 +85,7 @@ async fn every_row_expires_at_its_deadline() {
         transport: SessionTransport::Cookie,
         created_at: now,
         last_used_at: now,
-        expires_at: now + Duration::hours(1),
+        expires_at: now + SignedDuration::from_hours(1),
         ip: "192.0.2.1".parse().expect("client IP"),
         user_agent: None,
         recovery_cool_down_until: None,
@@ -102,7 +102,7 @@ async fn every_row_expires_at_its_deadline() {
         "the session's deadline is a date the expiry index reads",
     );
 
-    let slid = now + Duration::hours(2);
+    let slid = now + SignedDuration::from_hours(2);
     stores
         .sessions
         .touch_session(session.id, now, slid)
@@ -122,7 +122,7 @@ async fn every_row_expires_at_its_deadline() {
         new_email: None,
         session_id: None,
         created_at: now,
-        expires_at: now + Duration::minutes(30),
+        expires_at: now + SignedDuration::from_mins(30),
     };
     stores
         .email_links
@@ -147,7 +147,7 @@ async fn every_row_expires_at_its_deadline() {
         state: b"registration-state".to_vec(),
         owner_email: None,
         created_at: now,
-        expires_at: now + Duration::minutes(5),
+        expires_at: now + SignedDuration::from_mins(5),
         recovery_cool_down_until: None,
     };
     stores
@@ -174,7 +174,7 @@ async fn every_row_expires_at_its_deadline() {
         purpose: AuthenticationPurpose::Login,
         state: b"authentication-state".to_vec(),
         created_at: now,
-        expires_at: now + Duration::minutes(4),
+        expires_at: now + SignedDuration::from_mins(4),
     };
     stores
         .passkey_challenges
@@ -197,7 +197,7 @@ async fn every_row_expires_at_its_deadline() {
 
     let proof = UsedDpopProof {
         id: DpopProofId(hash_token("native-expiry-proof").0),
-        expires_at: now + Duration::minutes(1),
+        expires_at: now + SignedDuration::from_mins(1),
     };
     assert!(
         stores

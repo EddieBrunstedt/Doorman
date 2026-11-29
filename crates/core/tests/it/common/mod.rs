@@ -5,7 +5,6 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::sync::{Barrier, Notify};
 
-use chrono::{DateTime, TimeZone, Utc};
 use doorman_core::assembly::{AuthCore, AuthCoreRequired};
 use doorman_core::audit::{
     AuditEvent, AuditEventKind, AuditSink, OperatorActor, RedemptionFailureReason, SecretKind,
@@ -47,6 +46,7 @@ pub use doorman_test_support::{
     ResidentAuthenticator, assert_discoverable_request_options,
     assert_resident_registration_options,
 };
+use jiff::{SignedDuration, Timestamp};
 use url::Url;
 
 pub const SIGNUP_URL: &str = "https://app.test/signup?token={token}";
@@ -60,9 +60,9 @@ pub fn passkey_config() -> PasskeyConfig {
     PasskeyConfig::new(relying_party(rp_origin()))
 }
 
-pub fn ts(year: i32, month: u32, day: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(year, month, day, 0, 0, 0)
-        .single()
+pub fn ts(year: i16, month: i8, day: i8) -> Timestamp {
+    jiff::tz::Offset::UTC
+        .to_timestamp(jiff::civil::date(year, month, day).at(0, 0, 0, 0))
         .expect("valid timestamp")
 }
 
@@ -150,21 +150,16 @@ impl UserStore for CountingUserStore {
         &self,
         id: UserId,
         status: UserStatus,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> StorageResult<()> {
         self.inner.set_user_status(id, status, at).await
     }
 
-    async fn set_user_email(
-        &self,
-        id: UserId,
-        email: &str,
-        at: DateTime<Utc>,
-    ) -> StorageResult<()> {
+    async fn set_user_email(&self, id: UserId, email: &str, at: Timestamp) -> StorageResult<()> {
         self.inner.set_user_email(id, email, at).await
     }
 
-    async fn mark_signed_up(&self, id: UserId, at: DateTime<Utc>) -> StorageResult<()> {
+    async fn mark_signed_up(&self, id: UserId, at: Timestamp) -> StorageResult<()> {
         self.signup_mark_hold.pass().await;
         self.inner.mark_signed_up(id, at).await
     }
@@ -314,8 +309,8 @@ impl SessionStore for CountingSessionStore {
     async fn touch_session(
         &self,
         id: SessionId,
-        last_used_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        last_used_at: Timestamp,
+        expires_at: Timestamp,
     ) -> StorageResult<()> {
         self.inner.touch_session(id, last_used_at, expires_at).await
     }
@@ -357,7 +352,7 @@ impl SessionStore for CountingSessionStore {
             .await
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         self.inner.purge_expired(now).await
     }
 }
@@ -388,7 +383,7 @@ impl EmailLinkStore for HeldEmailLinkStore {
         self.inner.delete_links_for_user(user_id).await
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         self.inner.purge_expired(now).await
     }
 }
@@ -496,7 +491,7 @@ impl PasskeyChallengeStore for HeldPasskeyChallengeStore {
         self.inner.take_authentication(hash).await
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         self.inner.purge_expired(now).await
     }
 }
@@ -825,7 +820,7 @@ pub async fn session_for(h: &Harness, user: &User) -> ResolvedSession {
 pub async fn session_in_cool_down_for(
     h: &Harness,
     user: &User,
-    cool_down_until: DateTime<Utc>,
+    cool_down_until: Timestamp,
 ) -> ResolvedSession {
     stored_session(h, user.id, Some(cool_down_until)).await
 }
@@ -833,7 +828,7 @@ pub async fn session_in_cool_down_for(
 async fn stored_session(
     h: &Harness,
     user_id: UserId,
-    cool_down: Option<DateTime<Utc>>,
+    cool_down: Option<Timestamp>,
 ) -> ResolvedSession {
     let now = h.clock.now();
     let id = SessionId::new();
@@ -848,7 +843,7 @@ async fn stored_session(
             created_at: now,
             last_used_at: now,
             // Outlives any recovery cool-down a test sets, as a real session outlives the default one.
-            expires_at: now + chrono::Duration::days(30),
+            expires_at: now + SignedDuration::from_hours(30 * 24),
             ip: CLIENT_IP.parse().expect("ip"),
             user_agent: None,
             recovery_cool_down_until: cool_down,

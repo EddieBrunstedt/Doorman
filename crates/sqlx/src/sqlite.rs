@@ -36,7 +36,9 @@ crate::stores::sqlx_stores! {
     pool: SqlitePool,
     row: sqlx::sqlite::SqliteRow,
     placeholders: crate::common::ph_sqlite,
-    timestamp: crate::common::ts_passthrough,
+    timestamp: crate::common::ts_sqlite,
+    read_ts: crate::common::read_ts_sqlite,
+    read_opt_ts: crate::common::read_opt_ts_sqlite,
     take: returning,
     replace_link: upsert,
 }

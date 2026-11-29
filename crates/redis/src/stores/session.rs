@@ -1,7 +1,7 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::storage::{Session, SessionId, SessionStore, TokenHash, UserId};
+use jiff::Timestamp;
 
 use crate::client::RedisClient;
 use crate::keys::{Family, Key, Keys, Ownership};
@@ -18,7 +18,7 @@ impl Expiring for Session {
         self.id.0.to_string()
     }
 
-    fn deadline(&self) -> DateTime<Utc> {
+    fn deadline(&self) -> Timestamp {
         self.expires_at
     }
 
@@ -59,8 +59,8 @@ impl SessionStore for RedisSessionStore {
     async fn touch_session(
         &self,
         id: SessionId,
-        last_used_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        last_used_at: Timestamp,
+        expires_at: Timestamp,
     ) -> StorageResult<()> {
         let Some(mut session) = self.table.get(&id.0.to_string()).await? else {
             return Ok(());
@@ -107,7 +107,7 @@ impl SessionStore for RedisSessionStore {
             .await
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         self.table.purge(now).await
     }
 }

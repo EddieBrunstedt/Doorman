@@ -1,19 +1,19 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use doorman_axum::{AuthService, PurgeSchedule};
 use doorman_core::clock::Clock;
 use doorman_core::memory::InMemoryStorage;
 use doorman_core::storage::{Session, SessionId, SessionTransport, Storage, TokenHash, UserId};
 use doorman_test_support::{CapturingEmailSender, MockClock};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::common::core_builder;
 
 const EVERY: Duration = Duration::from_secs(3600);
 
-fn start() -> DateTime<Utc> {
-    DateTime::<Utc>::from_timestamp(2_000_000, 0).expect("timestamp")
+fn start() -> Timestamp {
+    Timestamp::from_second(2_000_000).expect("timestamp")
 }
 
 fn in_process_service(storage: Storage, clock: Arc<MockClock>) -> AuthService {
@@ -24,7 +24,7 @@ fn in_process_service(storage: Storage, clock: Arc<MockClock>) -> AuthService {
     AuthService::builder(core, purge).build().expect("build")
 }
 
-async fn session_expiring_at(storage: &Storage, tag: u8, expires_at: DateTime<Utc>) -> SessionId {
+async fn session_expiring_at(storage: &Storage, tag: u8, expires_at: Timestamp) -> SessionId {
     let id = SessionId::new();
     storage
         .expiring
@@ -35,8 +35,8 @@ async fn session_expiring_at(storage: &Storage, tag: u8, expires_at: DateTime<Ut
             credential_id: vec![tag; 16],
             token_hash: TokenHash([tag; 32]),
             transport: SessionTransport::Cookie,
-            created_at: start() - chrono::Duration::hours(2),
-            last_used_at: start() - chrono::Duration::hours(2),
+            created_at: start() - SignedDuration::from_hours(2),
+            last_used_at: start() - SignedDuration::from_hours(2),
             expires_at,
             ip: "192.0.2.1".parse().expect("client IP"),
             user_agent: None,
@@ -67,8 +67,8 @@ async fn let_the_sweep_run() {
 async fn an_in_process_purge_schedule_sweeps_every_period_at_the_core_clock() {
     let storage = InMemoryStorage::new().all_stores();
     let clock = Arc::new(MockClock::new(start()));
-    let expired = session_expiring_at(&storage, 1, start() - chrono::Duration::hours(1)).await;
-    let live = session_expiring_at(&storage, 2, start() + chrono::Duration::minutes(30)).await;
+    let expired = session_expiring_at(&storage, 1, start() - SignedDuration::from_hours(1)).await;
+    let live = session_expiring_at(&storage, 2, start() + SignedDuration::from_mins(30)).await;
 
     let _auth = in_process_service(storage.clone(), clock.clone());
     let_the_sweep_run().await;
@@ -78,7 +78,7 @@ async fn an_in_process_purge_schedule_sweeps_every_period_at_the_core_clock() {
     );
     assert!(session_exists(&storage, live).await, "a live row stays");
 
-    clock.advance(chrono::Duration::hours(1));
+    clock.advance(SignedDuration::from_hours(1));
     tokio::time::advance(EVERY).await;
     let_the_sweep_run().await;
     assert!(
@@ -96,7 +96,7 @@ async fn the_in_process_purge_stops_once_the_service_is_dropped() {
     let_the_sweep_run().await;
     drop(auth);
 
-    let expired = session_expiring_at(&storage, 1, start() - chrono::Duration::hours(1)).await;
+    let expired = session_expiring_at(&storage, 1, start() - SignedDuration::from_hours(1)).await;
     tokio::time::advance(EVERY).await;
     let_the_sweep_run().await;
     assert!(session_exists(&storage, expired).await);

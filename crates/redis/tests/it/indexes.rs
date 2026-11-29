@@ -3,9 +3,9 @@ use crate::common;
 use std::time::Duration as StdDuration;
 
 use crate::common::{Backend, link, registration, session};
-use chrono::{Duration, Utc};
 use doorman_core::encoding::hex;
 use doorman_core::storage::UserId;
+use jiff::{SignedDuration, Timestamp};
 use redis::aio::MultiplexedConnection;
 
 async fn exists(raw: &mut MultiplexedConnection, key: String) -> bool {
@@ -47,11 +47,15 @@ async fn run_indexes_drop_rows_the_server_expired_without_a_sweep(backend: Backe
     let (_node, stores, mut raw, ns) = common::stores_with_raw(backend).await;
     let user = UserId::new();
     // The long-lived session keeps both indexes alive past the short one's deadline.
-    let first = session(user, "long-lived", Utc::now() + Duration::hours(1));
+    let first = session(
+        user,
+        "long-lived",
+        Timestamp::now() + SignedDuration::from_hours(1),
+    );
     let short = session(
         user,
         "short-lived",
-        Utc::now() + Duration::milliseconds(300),
+        Timestamp::now() + SignedDuration::from_millis(300),
     );
     for s in [&first, &short] {
         stores
@@ -65,14 +69,18 @@ async fn run_indexes_drop_rows_the_server_expired_without_a_sweep(backend: Backe
         .passkey_challenges
         .put_registration(registration(
             other,
-            Utc::now() + Duration::milliseconds(300),
+            Timestamp::now() + SignedDuration::from_millis(300),
         ))
         .await
         .expect("put a short-lived registration");
 
     tokio::time::sleep(StdDuration::from_millis(600)).await;
 
-    let next = session(user, "next", Utc::now() + Duration::hours(1));
+    let next = session(
+        user,
+        "next",
+        Timestamp::now() + SignedDuration::from_hours(1),
+    );
     stores
         .sessions
         .create_session(next.clone())
@@ -106,10 +114,10 @@ async fn run_indexes_drop_rows_the_server_expired_without_a_sweep(backend: Backe
 
 async fn run_a_sweep_takes_a_row_with_its_lookup_and_index_entries(backend: Backend) {
     let (_node, stores, mut raw, ns) = common::stores_with_raw(backend).await;
-    let now = Utc::now();
+    let now = Timestamp::now();
     let user = UserId::new();
-    let expiring = session(user, "swept", now + Duration::hours(1));
-    let slid = session(user, "slid", now + Duration::hours(1));
+    let expiring = session(user, "swept", now + SignedDuration::from_hours(1));
+    let slid = session(user, "slid", now + SignedDuration::from_hours(1));
     for s in [&expiring, &slid] {
         stores
             .sessions
@@ -119,14 +127,14 @@ async fn run_a_sweep_takes_a_row_with_its_lookup_and_index_entries(backend: Back
     }
     stores
         .sessions
-        .touch_session(slid.id, now, now + Duration::hours(3))
+        .touch_session(slid.id, now, now + SignedDuration::from_hours(3))
         .await
         .expect("slide a session");
 
     assert_eq!(
         stores
             .sessions
-            .purge_expired(now + Duration::hours(2))
+            .purge_expired(now + SignedDuration::from_hours(2))
             .await
             .expect("purge"),
         1,
@@ -156,7 +164,11 @@ async fn run_a_sweep_takes_a_row_with_its_lookup_and_index_entries(backend: Back
 async fn run_a_vanished_row_is_skipped_and_its_lookup_dropped(backend: Backend) {
     let (_node, stores, mut raw, ns) = common::stores_with_raw(backend).await;
     let user = UserId::new();
-    let evicted = session(user, "evicted", Utc::now() + Duration::hours(1));
+    let evicted = session(
+        user,
+        "evicted",
+        Timestamp::now() + SignedDuration::from_hours(1),
+    );
     stores
         .sessions
         .create_session(evicted.clone())
@@ -247,19 +259,19 @@ async fn run_a_namespace_never_touches_another(backend: Backend) {
         .await
         .expiring();
     let user = UserId::new();
-    let now = Utc::now();
-    let their_session = session(user, "theirs", now + Duration::hours(1));
+    let now = Timestamp::now();
+    let their_session = session(user, "theirs", now + SignedDuration::from_hours(1));
     theirs
         .sessions
         .create_session(their_session.clone())
         .await
         .expect("create their session");
     ours.sessions
-        .create_session(session(user, "ours", now + Duration::hours(1)))
+        .create_session(session(user, "ours", now + SignedDuration::from_hours(1)))
         .await
         .expect("create our session");
 
-    let far_future = now + Duration::days(365);
+    let far_future = now + SignedDuration::from_hours(365 * 24);
     ours.sessions
         .purge_expired(far_future)
         .await

@@ -1,7 +1,7 @@
-use chrono::Utc;
 use doorman_core::error::StorageErrorKind;
 use doorman_core::storage::{User, UserId, UserStatus};
 use doorman_mongodb::MongoDbStorage;
+use jiff::Timestamp;
 use mongodb::bson::{Document, doc};
 use mongodb::error::ErrorKind;
 use mongodb::{Client, IndexModel};
@@ -26,7 +26,7 @@ async fn mongo() -> (ContainerAsync<Mongo>, Client) {
 }
 
 fn user(email: &str) -> User {
-    let now = Utc::now();
+    let now = Timestamp::now();
     User {
         id: UserId::new(),
         email: Some(email.into()),

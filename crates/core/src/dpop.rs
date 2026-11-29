@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use openssl::bn::BigNum;
 use openssl::ec::{EcGroup, EcKey};
 use openssl::ecdsa::EcdsaSig;
@@ -24,7 +24,7 @@ pub const DPOP_ALGORITHM: &str = "ES256";
 // Either side of `iat`, so a client whose clock drifts this far still works. A proof can be used
 // only once, so the window bounds how long a used proof must be remembered, not how long a
 // captured one can be replayed.
-const PROOF_WINDOW: chrono::Duration = chrono::Duration::seconds(60);
+const PROOF_WINDOW: SignedDuration = SignedDuration::from_secs(60);
 
 // A P-256 key, a URL and the claims fit in well under this; anything longer is refused unread.
 const MAX_PROOF_LEN: usize = 4096;
@@ -238,7 +238,7 @@ fn check(
     proof: &DpopProof,
     token: Option<&str>,
     origin: &Origin,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> std::result::Result<CheckedProof, ProofRefusal> {
     use ProofRefusal::*;
 
@@ -278,11 +278,13 @@ fn check(
         return Err(WrongUrl);
     }
     let issued_at = issued_at(claims.iat)?;
-    let expires_at = issued_at
-        .checked_add_signed(PROOF_WINDOW)
-        .ok_or(Malformed)?;
+    let expires_at = issued_at.checked_add(PROOF_WINDOW).map_err(|_| Malformed)?;
     // Refused from the moment its deadline comes, when a purge may already have forgotten it.
-    if expires_at <= now || issued_at > now + PROOF_WINDOW {
+    if expires_at <= now
+        || now
+            .checked_add(PROOF_WINDOW)
+            .is_ok_and(|limit| issued_at > limit)
+    {
         return Err(OutsideWindow);
     }
     if let Some(token) = token {
@@ -364,7 +366,7 @@ fn same_url(htu: &str, origin: &Origin, path: &str) -> bool {
     claimed.origin() == expected.origin() && claimed.path() == expected.path()
 }
 
-fn issued_at(iat: f64) -> std::result::Result<DateTime<Utc>, ProofRefusal> {
+fn issued_at(iat: f64) -> std::result::Result<Timestamp, ProofRefusal> {
     if !iat.is_finite() {
         return Err(ProofRefusal::Malformed);
     }
@@ -373,7 +375,7 @@ fn issued_at(iat: f64) -> std::result::Result<DateTime<Utc>, ProofRefusal> {
         reason = "a finite float out of range saturates, and the window check then refuses it"
     )]
     let seconds = iat.floor() as i64;
-    DateTime::from_timestamp(seconds, 0).ok_or(ProofRefusal::Malformed)
+    Timestamp::from_second(seconds).map_err(|_| ProofRefusal::Malformed)
 }
 
 #[cfg(test)]
@@ -390,8 +392,8 @@ mod tests {
         Url::parse(ORIGIN).expect("origin").origin()
     }
 
-    fn now() -> DateTime<Utc> {
-        DateTime::from_timestamp(1_800_000_000, 0).expect("timestamp")
+    fn now() -> Timestamp {
+        Timestamp::from_second(1_800_000_000).expect("timestamp")
     }
 
     fn key() -> EcKey<Private> {
@@ -440,7 +442,7 @@ mod tests {
             "jti": "a-unique-id",
             "htm": "GET",
             "htu": format!("{ORIGIN}/auth/me"),
-            "iat": now().timestamp(),
+            "iat": now().as_second(),
             "ath": URL_SAFE_NO_PAD.encode(Sha256::digest(TOKEN.as_bytes())),
         })
     }
@@ -481,7 +483,7 @@ mod tests {
         let other = self::key();
         let ok_header = header(&key);
         let ok_claims = claims();
-        let iat = now().timestamp();
+        let iat = now().as_second();
         let cases: Vec<(&str, String, Option<&str>, ProofRefusal)> = vec![
             ("not a jwt", "not-a-jwt".to_owned(), Some(TOKEN), Malformed),
             (

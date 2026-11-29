@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
 use doorman_core::encoding::session_transport_to_str;
 use doorman_core::error::StorageResult;
 use doorman_core::session::hash_token;
@@ -11,6 +10,7 @@ use doorman_core::storage::{
     Session, SessionId, SessionStore, SessionTransport, TokenHash, UserId,
 };
 use doorman_sqlx::SqliteStorage;
+use jiff::{SignedDuration, Timestamp};
 use sqlx::SqlitePool;
 
 struct AuditedSessions {
@@ -32,12 +32,12 @@ impl SessionStore for AuditedSessions {
         .bind(session.token_hash.0.to_vec())
         .bind(session_transport_to_str(&session.transport))
         .bind(session.transport.dpop_jkt().map(|jkt| jkt.0.to_vec()))
-        .bind(session.created_at)
-        .bind(session.last_used_at)
-        .bind(session.expires_at)
+        .bind(session.created_at.to_string())
+        .bind(session.last_used_at.to_string())
+        .bind(session.expires_at.to_string())
         .bind(session.ip.to_string())
         .bind(&session.user_agent)
-        .bind(session.recovery_cool_down_until)
+        .bind(session.recovery_cool_down_until.map(|t| t.to_string()))
         .execute(&mut *tx)
         .await
         .map_err(storage)?;
@@ -54,8 +54,8 @@ impl SessionStore for AuditedSessions {
     async fn touch_session(
         &self,
         id: SessionId,
-        last_used_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        last_used_at: Timestamp,
+        expires_at: Timestamp,
     ) -> StorageResult<()> {
         self.inner.touch_session(id, last_used_at, expires_at).await
     }
@@ -94,7 +94,7 @@ impl SessionStore for AuditedSessions {
             .await
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         self.inner.purge_expired(now).await
     }
 }
@@ -123,7 +123,7 @@ async fn override_create_session_reuses_bundled_reads() {
 
     let user_id = UserId::new();
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let session = Session {
         id: SessionId::new(),
         user_id,
@@ -132,7 +132,7 @@ async fn override_create_session_reuses_bundled_reads() {
         transport: SessionTransport::Cookie,
         created_at: now,
         last_used_at: now,
-        expires_at: now + Duration::hours(1),
+        expires_at: now + SignedDuration::from_hours(1),
         ip: "192.0.2.1".parse().expect("client IP"),
         user_agent: None,
         recovery_cool_down_until: None,

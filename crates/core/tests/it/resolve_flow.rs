@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use chrono::Duration as ChronoDuration;
 use doorman_core::Error;
 use doorman_core::audit::AuditEventKind;
 use doorman_core::clock::Clock;
@@ -11,6 +10,7 @@ use doorman_core::session::{
 };
 use doorman_core::storage::{SessionStore, SessionTransport, User, UserId, UserStatus, UserStore};
 use doorman_test_support::{DpopClient, dpop_origin, lifetime, request_context};
+use jiff::SignedDuration;
 use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential};
 
 use crate::common::{
@@ -47,7 +47,7 @@ async fn a_request_reads_its_session_row_and_nothing_else() {
     let (user, token) = logged_in(&h, "alice@example.com").await;
 
     for advance in [0, 90] {
-        h.clock.advance(ChronoDuration::seconds(advance));
+        h.clock.advance(SignedDuration::from_secs(advance));
         h.session_store.clear_reads();
         h.user_store.clear_reads();
         let resolved = h
@@ -88,7 +88,7 @@ async fn a_session_past_its_deadline_is_no_session_and_is_not_audited() {
         .expect("resolve")
         .expect("a live session");
 
-    h.clock.advance(ChronoDuration::seconds(30));
+    h.clock.advance(SignedDuration::from_secs(30));
     let audited = h.audit.len();
     let resolved = h
         .session_manager
@@ -288,7 +288,7 @@ async fn a_request_after_the_slide_interval_slides() {
     let h = sliding_harness();
     let (_, token) = logged_in(&h, "alice@example.com").await;
 
-    h.clock.advance(ChronoDuration::seconds(90));
+    h.clock.advance(SignedDuration::from_secs(90));
     let now = h.clock.now();
     let resolved = h
         .session_manager
@@ -297,7 +297,7 @@ async fn a_request_after_the_slide_interval_slides() {
         .expect("resolve")
         .expect("a live session");
     assert_eq!(resolved.last_used_at, now);
-    assert_eq!(resolved.expires_at, now + ChronoDuration::minutes(10));
+    assert_eq!(resolved.expires_at, now + SignedDuration::from_mins(10));
 
     let stored = h
         .sessions
@@ -313,7 +313,7 @@ async fn a_request_after_the_slide_interval_slides() {
 async fn read_within_the_slide_interval_does_not_slide() {
     let h = sliding_harness();
     let (_, token) = logged_in(&h, "alice@example.com").await;
-    h.clock.advance(ChronoDuration::seconds(90));
+    h.clock.advance(SignedDuration::from_secs(90));
     let first = h
         .session_manager
         .resolve(&token, &RequestTransport::Cookie)
@@ -321,7 +321,7 @@ async fn read_within_the_slide_interval_does_not_slide() {
         .expect("resolve")
         .expect("a live session");
 
-    h.clock.advance(ChronoDuration::seconds(30));
+    h.clock.advance(SignedDuration::from_secs(30));
     let second = h
         .session_manager
         .resolve(&token, &RequestTransport::Cookie)
@@ -337,11 +337,11 @@ async fn slide_is_clamped_at_the_absolute_cap() {
     let h = sliding_harness();
     let start = h.clock.now();
     let (_, token) = logged_in(&h, "alice@example.com").await;
-    let cap = start + ChronoDuration::minutes(60);
+    let cap = start + SignedDuration::from_mins(60);
 
     let mut last = None;
     for _ in 0..11 {
-        h.clock.advance(ChronoDuration::minutes(5));
+        h.clock.advance(SignedDuration::from_mins(5));
         let resolved = h
             .session_manager
             .resolve(&token, &RequestTransport::Cookie)
@@ -366,7 +366,7 @@ async fn without_an_idle_timeout_nothing_slides() {
         .expect("find")
         .expect("present");
 
-    h.clock.advance(ChronoDuration::minutes(30));
+    h.clock.advance(SignedDuration::from_mins(30));
     let resolved = h
         .session_manager
         .resolve(&token, &RequestTransport::Cookie)

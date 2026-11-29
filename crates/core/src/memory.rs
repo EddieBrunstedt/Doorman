@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::Timestamp;
 
 use crate::clock::Clock;
 use crate::error::{StorageError, StorageResult};
@@ -129,7 +129,7 @@ impl UserStore for InMemoryUserStore {
         &self,
         id: UserId,
         status: UserStatus,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> StorageResult<()> {
         let mut state = self.write();
         let Some(user) = state.by_id.get_mut(&id) else {
@@ -140,12 +140,7 @@ impl UserStore for InMemoryUserStore {
         Ok(())
     }
 
-    async fn set_user_email(
-        &self,
-        id: UserId,
-        email: &str,
-        at: DateTime<Utc>,
-    ) -> StorageResult<()> {
+    async fn set_user_email(&self, id: UserId, email: &str, at: Timestamp) -> StorageResult<()> {
         let mut state = self.write();
         let UserStoreState { by_id, email_to_id } = &mut *state;
         let Some(user) = by_id.get_mut(&id) else {
@@ -167,7 +162,7 @@ impl UserStore for InMemoryUserStore {
         Ok(())
     }
 
-    async fn mark_signed_up(&self, id: UserId, at: DateTime<Utc>) -> StorageResult<()> {
+    async fn mark_signed_up(&self, id: UserId, at: Timestamp) -> StorageResult<()> {
         let mut state = self.write();
         let Some(user) = state.by_id.get_mut(&id) else {
             return Err(StorageError::not_found("user not found"));
@@ -256,8 +251,8 @@ impl SessionStore for InMemorySessionStore {
     async fn touch_session(
         &self,
         id: SessionId,
-        last_used_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        last_used_at: Timestamp,
+        expires_at: Timestamp,
     ) -> StorageResult<()> {
         let mut state = self.write();
         if let Some(existing) = state.by_id.get_mut(&id) {
@@ -317,7 +312,7 @@ impl SessionStore for InMemorySessionStore {
             .remove_where(|_, s| s.user_id == user_id && s.credential_id == credential_id))
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         Ok(self.write().remove_where(|_, s| s.expires_at <= now))
     }
 }
@@ -370,7 +365,7 @@ impl EmailLinkStore for InMemoryEmailLinkStore {
         Ok((before - state.len()) as u64)
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         let mut state = self.lock();
         let before = state.len();
         state.retain(|t| t.expires_at > now);
@@ -566,7 +561,7 @@ impl PasskeyChallengeStore for InMemoryPasskeyChallengeStore {
         Ok(self.lock().authentications.remove(hash))
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         let mut state = self.lock();
         let before = state.registrations.len() + state.authentications.len();
         state.registrations.retain(|_, v| v.expires_at > now);
@@ -578,7 +573,7 @@ impl PasskeyChallengeStore for InMemoryPasskeyChallengeStore {
 
 #[derive(Debug, Default)]
 pub struct InMemoryDpopProofStore {
-    inner: Mutex<HashMap<DpopProofId, DateTime<Utc>>>,
+    inner: Mutex<HashMap<DpopProofId, Timestamp>>,
 }
 
 impl InMemoryDpopProofStore {
@@ -586,7 +581,7 @@ impl InMemoryDpopProofStore {
         Self::default()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<DpopProofId, DateTime<Utc>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<DpopProofId, Timestamp>> {
         sync::lock(&self.inner)
     }
 
@@ -610,7 +605,7 @@ impl DpopProofStore for InMemoryDpopProofStore {
         Ok(true)
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         let mut state = self.lock();
         let before = state.len();
         state.retain(|_, expires_at| *expires_at > now);
@@ -649,7 +644,7 @@ const MIN_SWEEP_AT: usize = 1024;
 
 #[derive(Debug)]
 struct Buckets {
-    charges: HashMap<BucketKey, Vec<DateTime<Utc>>>,
+    charges: HashMap<BucketKey, Vec<Timestamp>>,
     // Swept only once it has doubled since the last sweep, so sweeping costs O(1) per bucket
     // added, and the table stays within twice the buckets whose window hasn't passed.
     sweep_at: usize,
@@ -667,7 +662,7 @@ impl Default for Buckets {
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 struct BucketKey {
     key: RateLimitKey,
-    window: TimeDelta,
+    window: std::time::Duration,
 }
 
 impl Buckets {
@@ -675,11 +670,11 @@ impl Buckets {
         &mut self,
         key: &RateLimitKey,
         policy: RateLimitPolicy,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> StorageResult<RateLimitDecision> {
         let out_of_range = || StorageError::msg("rate limit window is out of range");
-        let window = TimeDelta::from_std(policy.window).map_err(|_| out_of_range())?;
-        let cutoff = now.checked_sub_signed(window).ok_or_else(out_of_range)?;
+        let window = policy.window;
+        let cutoff = now.checked_sub(window).map_err(|_| out_of_range())?;
         let bucket = BucketKey {
             key: key.clone(),
             window,
@@ -693,9 +688,8 @@ impl Buckets {
 
         if charges.len() as u32 >= policy.max_attempts {
             let oldest = charges.first().copied().unwrap_or(now);
-            let retry_at = oldest.checked_add_signed(window).ok_or_else(out_of_range)?;
-            let retry_after = (retry_at - now)
-                .to_std()
+            let retry_at = oldest.checked_add(window).map_err(|_| out_of_range())?;
+            let retry_after = std::time::Duration::try_from(retry_at.duration_since(now))
                 .unwrap_or(std::time::Duration::from_millis(1))
                 .max(std::time::Duration::from_millis(1));
             return Ok(RateLimitDecision::Limited { retry_after });
@@ -706,9 +700,9 @@ impl Buckets {
     }
 
     // Leaves every bucket as charging it now would, and drops those left empty.
-    fn sweep(&mut self, now: DateTime<Utc>) {
+    fn sweep(&mut self, now: Timestamp) {
         self.charges.retain(|bucket, charges| {
-            if let Some(cutoff) = now.checked_sub_signed(bucket.window) {
+            if let Ok(cutoff) = now.checked_sub(bucket.window) {
                 charges.retain(|t| *t > cutoff);
             }
             !charges.is_empty()
@@ -730,7 +724,7 @@ mod tests {
     #[tokio::test]
     async fn in_memory_composite_wires_every_store() {
         let storage = InMemoryStorage::new().all_stores();
-        let now = chrono::Utc::now();
+        let now = Timestamp::now();
 
         let user = User {
             id: UserId::new(),
@@ -797,7 +791,7 @@ mod tests {
     #[tokio::test]
     async fn repeated_accessor_calls_share_state() {
         let storage = InMemoryStorage::new();
-        let now = chrono::Utc::now();
+        let now = Timestamp::now();
         let user = User {
             id: UserId::new(),
             email: Some("shared@example.com".into()),
@@ -837,7 +831,7 @@ mod tests {
 
     const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
 
-    fn charge_distinct_keys(buckets: &mut Buckets, round: usize, count: usize, now: DateTime<Utc>) {
+    fn charge_distinct_keys(buckets: &mut Buckets, round: usize, count: usize, now: Timestamp) {
         let policy = RateLimitPolicy::new(1, MINUTE);
         for i in 0..count {
             let key = RateLimitKey::new(format!("round-{round}:{i}"));
@@ -849,7 +843,7 @@ mod tests {
     #[test]
     fn rate_limiter_buckets_do_not_grow_with_keys_whose_window_has_passed() {
         let mut buckets = Buckets::default();
-        let mut now = Utc::now();
+        let mut now = Timestamp::now();
 
         for round in 0..16 {
             charge_distinct_keys(&mut buckets, round, MIN_SWEEP_AT, now);
@@ -865,7 +859,7 @@ mod tests {
     #[test]
     fn rate_limiter_sweep_keeps_buckets_whose_window_has_not_passed() {
         let mut buckets = Buckets::default();
-        let start = Utc::now();
+        let start = Timestamp::now();
         let hourly = RateLimitPolicy::new(1, MINUTE * 60);
         let held = RateLimitKey::new("held");
 

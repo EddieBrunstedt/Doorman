@@ -27,13 +27,13 @@ file-email = ["doorman-core/file-email", "doorman-axum?/file-email"]
 workspace = true
 
 [dependencies]
-chrono.workspace = true
 doorman-axum = { path = "../axum", version = "0.1.0", optional = true }
 doorman-core = { path = "../core", version = "0.1.0" }
 doorman-mongodb = { path = "../mongodb", version = "0.1.0", optional = true }
 doorman-redb = { path = "../redb", version = "0.1.0", optional = true }
 doorman-redis = { path = "../redis", version = "0.1.0", optional = true }
 doorman-sqlx = { path = "../sqlx", version = "0.1.0", optional = true }
+jiff.workspace = true
 
 [dev-dependencies]
 axum = "0.8"

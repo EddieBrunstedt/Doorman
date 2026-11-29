@@ -2,7 +2,6 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Duration as ChronoDuration;
 use doorman_core::audit::{
     AuditEventKind, RecoveryFailureReason, RedemptionFailureReason, SecretKind,
 };
@@ -15,6 +14,7 @@ use doorman_core::recovery::{CoolDownLength, RecoveryConfig};
 use doorman_core::session::{RequestTransport, SessionConfig};
 use doorman_core::storage::{PasskeyStore, User, UserStore};
 use doorman_test_support::{lifetime, request_context};
+use jiff::SignedDuration;
 
 use crate::common::{
     Harness, NeverDelivers, RECOVERY_URL, authenticator, kinds, last_email_change_token, make_user,
@@ -434,8 +434,8 @@ impl EmailTemplates for BrandedEmails {
 #[tokio::test]
 async fn recovery_cool_down_runs_from_the_later_of_redeem_and_finish() {
     for (case, clock_step) in [
-        ("slow ceremony", ChronoDuration::minutes(4)),
-        ("clock stepped back", -ChronoDuration::hours(1)),
+        ("slow ceremony", SignedDuration::from_mins(4)),
+        ("clock stepped back", -SignedDuration::from_hours(1)),
     ] {
         let h = Harness::fresh();
         let _ = provision_user(&h, "alice@example.com").await;
@@ -476,7 +476,7 @@ async fn recovery_cool_down_runs_from_the_later_of_redeem_and_finish() {
             .await
             .expect("finish");
 
-        let expected = redeemed_at.max(finished_at) + ChronoDuration::hours(24);
+        let expected = redeemed_at.max(finished_at) + SignedDuration::from_hours(24);
         assert_eq!(
             outcome.session.session.recovery_cool_down_until,
             Some(expected),
@@ -660,7 +660,7 @@ async fn recovery_created_passkey_login_after_cool_down_carries_no_cool_down() {
     assert!(outcome.session.session.is_in_recovery_cool_down());
 
     h.clock
-        .advance(ChronoDuration::hours(24) + ChronoDuration::seconds(1));
+        .advance(SignedDuration::from_hours(24) + SignedDuration::from_secs(1));
 
     let (auth_id, options) = h
         .passkey
@@ -688,7 +688,7 @@ async fn passkey_registered_during_cool_down_inherits_its_deadline() {
     let h = Harness::fresh();
     let _ = provision_user(&h, "alice@example.com").await;
     let outcome = drive_recovery_finish(&h, "alice@example.com").await;
-    h.clock.advance(ChronoDuration::minutes(10));
+    h.clock.advance(SignedDuration::from_mins(10));
     let resolved = h
         .session_manager
         .resolve(&outcome.session.token, &RequestTransport::Cookie)
@@ -746,7 +746,7 @@ async fn passkey_registered_after_cool_down_carries_no_cool_down() {
     let _ = provision_user(&h, "alice@example.com").await;
     let outcome = drive_recovery_finish(&h, "alice@example.com").await;
     h.clock
-        .advance(ChronoDuration::hours(24) + ChronoDuration::seconds(1));
+        .advance(SignedDuration::from_hours(24) + SignedDuration::from_secs(1));
     let resolved = h
         .session_manager
         .resolve(&outcome.session.token, &RequestTransport::Cookie)
@@ -821,7 +821,7 @@ async fn recovery_config_with_subhour_cool_down_honors_configured_cool_down() {
     let now_at_finish = h.clock.now();
     let outcome = drive_recovery_finish(&h, "alice@example.com").await;
 
-    let expected = now_at_finish + ChronoDuration::seconds(60);
+    let expected = now_at_finish + SignedDuration::from_secs(60);
     assert_eq!(
         outcome.session.session.recovery_cool_down_until,
         Some(expected),
@@ -832,7 +832,7 @@ async fn recovery_config_with_subhour_cool_down_honors_configured_cool_down() {
         outcome.session.session.is_in_recovery_cool_down(),
         "the cool-down is active immediately after finish",
     );
-    h.clock.advance(ChronoDuration::seconds(61));
+    h.clock.advance(SignedDuration::from_secs(61));
     let resolved = h
         .session_manager
         .resolve(&outcome.session.token, &RequestTransport::Cookie)

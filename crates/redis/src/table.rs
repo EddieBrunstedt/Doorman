@@ -1,9 +1,9 @@
 use std::marker::PhantomData;
 use std::sync::LazyLock;
 
-use chrono::{DateTime, Utc};
 use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::storage::UserId;
+use jiff::Timestamp;
 use redis::Script;
 
 use crate::client::RedisClient;
@@ -24,7 +24,7 @@ pub(crate) trait Expiring: Stored + Send + Sync {
 
     fn id(&self) -> String;
 
-    fn deadline(&self) -> DateTime<Utc>;
+    fn deadline(&self) -> Timestamp;
 
     fn owner(&self) -> Option<UserId> {
         None
@@ -111,7 +111,7 @@ impl<R: Expiring> Table<R> {
         keys.extend(&owner);
         let mut args = vec![
             (lookups.len() + 1).to_string(),
-            row.deadline().timestamp_millis().to_string(),
+            row.deadline().as_millisecond().to_string(),
             ownership::<R>(owner.as_ref()).to_owned(),
             id.clone(),
             rows::encode(row)?,
@@ -147,7 +147,7 @@ impl<R: Expiring> Table<R> {
         keys.extend(&current_key);
         let args = [
             json,
-            row.deadline().timestamp_millis().to_string(),
+            row.deadline().as_millisecond().to_string(),
             id,
             field.to_owned(),
             current,
@@ -213,7 +213,7 @@ impl<R: Expiring> Table<R> {
         keys.extend(&owner);
         let args = [
             rows::encode(row)?,
-            row.deadline().timestamp_millis().to_string(),
+            row.deadline().as_millisecond().to_string(),
             id,
             lookups.len().to_string(),
             ownership::<R>(owner.as_ref()).to_owned(),
@@ -264,8 +264,8 @@ impl<R: Expiring> Table<R> {
         self.delete_rows(&found, Some(owner), None).await
     }
 
-    pub(crate) async fn purge(&self, now: DateTime<Utc>) -> StorageResult<u64> {
-        let cutoff_ms = now.timestamp_millis();
+    pub(crate) async fn purge(&self, now: Timestamp) -> StorageResult<u64> {
+        let cutoff_ms = now.as_millisecond();
         let mut removed = 0;
         loop {
             let due = self.read_due(cutoff_ms).await?;
@@ -381,9 +381,9 @@ fn ownership<R: Expiring>(owner_index: Option<&Key>) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
     use doorman_core::session::hash_token;
     use doorman_core::storage::{Session, SessionId, SessionTransport};
+    use jiff::SignedDuration;
     use testcontainers_modules::redis::Redis;
     use testcontainers_modules::testcontainers::ImageExt;
     use testcontainers_modules::testcontainers::runners::AsyncRunner;
@@ -429,15 +429,15 @@ mod tests {
         (node, storage)
     }
 
-    fn session(user_id: UserId, token: &str, expires_at: DateTime<Utc>) -> Session {
+    fn session(user_id: UserId, token: &str, expires_at: Timestamp) -> Session {
         Session {
             id: SessionId::new(),
             user_id,
             credential_id: b"cred".to_vec(),
             token_hash: hash_token(token),
             transport: SessionTransport::Cookie,
-            created_at: Utc::now(),
-            last_used_at: Utc::now(),
+            created_at: Timestamp::now(),
+            last_used_at: Timestamp::now(),
             expires_at,
             ip: "192.0.2.1".parse().expect("client IP"),
             user_agent: None,
@@ -455,10 +455,10 @@ mod tests {
         let (_node, storage) = start(backend).await;
         let sessions = storage.expiring().sessions;
         let table = Table::<Session>::new(storage.client.clone());
-        let now = Utc::now();
+        let now = Timestamp::now();
         let user = UserId::new();
-        let touched = session(user, "touched", now + Duration::hours(1));
-        let deleted = session(user, "deleted", now + Duration::hours(1));
+        let touched = session(user, "touched", now + SignedDuration::from_hours(1));
+        let deleted = session(user, "deleted", now + SignedDuration::from_hours(1));
         for s in [&touched, &deleted] {
             sessions
                 .create_session(s.clone())
@@ -466,13 +466,13 @@ mod tests {
                 .expect("create session");
         }
 
-        let cutoff = now + Duration::hours(2);
+        let cutoff = now + SignedDuration::from_hours(2);
         let due = table
-            .read_due(cutoff.timestamp_millis())
+            .read_due(cutoff.as_millisecond())
             .await
             .expect("read the due rows");
         assert_eq!(due.rows.len(), 2, "both sessions were due at the cutoff");
-        let slid = now + Duration::hours(3);
+        let slid = now + SignedDuration::from_hours(3);
         sessions
             .touch_session(touched.id, now, slid)
             .await
@@ -508,7 +508,7 @@ mod tests {
         );
         assert_eq!(
             sessions
-                .purge_expired(slid + Duration::seconds(1))
+                .purge_expired(slid + SignedDuration::from_secs(1))
                 .await
                 .expect("purge"),
             1,

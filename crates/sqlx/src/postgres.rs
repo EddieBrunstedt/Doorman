@@ -37,7 +37,9 @@ crate::stores::sqlx_stores! {
     pool: PgPool,
     row: sqlx::postgres::PgRow,
     placeholders: crate::common::ph_postgres,
-    timestamp: crate::common::ts_passthrough,
+    timestamp: crate::common::ts_postgres,
+    read_ts: crate::common::read_ts_postgres,
+    read_opt_ts: crate::common::read_opt_ts_postgres,
     take: returning,
     replace_link: upsert,
 }

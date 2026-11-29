@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::client_ip::ClientIp;
@@ -112,7 +112,7 @@ pub fn user_status_to_str(status: &UserStatus) -> &'static str {
 
 pub fn user_status_from_parts(
     discriminant: &str,
-    disabled_at: Option<DateTime<Utc>>,
+    disabled_at: Option<Timestamp>,
 ) -> StorageResult<UserStatus> {
     match discriminant {
         "active" => Ok(UserStatus::Active),
@@ -159,7 +159,6 @@ pub fn aaguid_from_str(s: Option<String>) -> StorageResult<Option<Uuid>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone as _;
 
     #[test]
     fn purpose_strings_are_stable() {
@@ -243,10 +242,7 @@ mod tests {
 
     #[test]
     fn user_status_round_trips() {
-        let at = Utc
-            .with_ymd_and_hms(2026, 2, 15, 0, 0, 0)
-            .single()
-            .expect("valid timestamp");
+        let at: Timestamp = "2026-02-15T00:00:00Z".parse().expect("valid timestamp");
         for status in [UserStatus::Active, UserStatus::Disabled { at }] {
             let disc = user_status_to_str(&status);
             let rebuilt = user_status_from_parts(disc, status.disabled_at()).unwrap();

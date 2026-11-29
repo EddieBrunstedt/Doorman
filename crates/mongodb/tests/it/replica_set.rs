@@ -1,12 +1,12 @@
 use std::net::TcpListener;
 use std::time::Duration;
 
-use chrono::Utc;
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
     Session, SessionId, SessionTransport, StoredPasskey, User, UserId, UserStatus,
 };
 use doorman_mongodb::MongoDbStorage;
+use jiff::{SignedDuration, Timestamp};
 use mongodb::bson::doc;
 use mongodb::{Client, Database};
 use testcontainers_modules::mongo::Mongo;
@@ -115,7 +115,7 @@ async fn reads_see_every_finished_write_when_the_host_prefers_secondaries() {
         &stores.expiring.sessions,
     );
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let user_id = UserId::new();
     users
         .create_user(User {
@@ -153,7 +153,7 @@ async fn reads_see_every_finished_write_when_the_host_prefers_secondaries() {
         transport: SessionTransport::Cookie,
         created_at: now,
         last_used_at: now,
-        expires_at: now + chrono::Duration::hours(1),
+        expires_at: now + SignedDuration::from_hours(1),
         ip: "192.0.2.1".parse().expect("client IP"),
         user_agent: None,
         recovery_cool_down_until: None,
@@ -174,7 +174,7 @@ async fn reads_see_every_finished_write_when_the_host_prefers_secondaries() {
         .await
         .expect("stall replication to the lagging member");
 
-    let disabled_at = Utc::now();
+    let disabled_at = Timestamp::now();
     users
         .set_user_status(
             user_id,

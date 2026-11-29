@@ -424,7 +424,7 @@ async fn every_step_charges_ipv6_per_ip_limits_by_slash_64_while_auditing_the_fu
 #[tokio::test]
 async fn one_ipv6_network_is_one_client_to_a_per_ip_limit() {
     let clock = Arc::new(doorman_test_support::MockClock::new(
-        chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("timestamp"),
+        jiff::Timestamp::from_second(1_700_000_000).expect("timestamp"),
     ));
     let limiter = Arc::new(InMemoryRateLimiter::new(clock));
     let h = Harness::builder()

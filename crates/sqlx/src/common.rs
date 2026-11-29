@@ -2,6 +2,8 @@ use std::borrow::Cow;
 
 use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::storage::TokenHash;
+use jiff::Timestamp;
+use sqlx::Row as _;
 use uuid::Uuid;
 
 pub(crate) fn storage_err(e: sqlx::Error) -> StorageError {
@@ -37,36 +39,155 @@ pub(crate) fn ph_postgres(sql: &'static str) -> Cow<'static, str> {
     Cow::Owned(out)
 }
 
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
-pub(crate) fn ts_passthrough<T>(t: T) -> T {
-    t
+// Fixed-width UTC RFC 3339 so SQLite's lexicographical `<=` matches chronological order even
+// when comparing whole seconds against timestamps with sub-second precision.
+#[cfg(feature = "sqlite")]
+pub(crate) fn ts_sqlite<T: SqliteTimestamp>(t: T) -> StorageResult<T::Bind> {
+    Ok(t.into_sqlite())
+}
+
+#[cfg(feature = "sqlite")]
+pub(crate) trait SqliteTimestamp {
+    type Bind;
+    fn into_sqlite(self) -> Self::Bind;
+}
+
+#[cfg(feature = "sqlite")]
+impl SqliteTimestamp for Timestamp {
+    type Bind = String;
+    fn into_sqlite(self) -> Self::Bind {
+        self.strftime("%Y-%m-%dT%H:%M:%S.%9fZ").to_string()
+    }
+}
+
+#[cfg(feature = "sqlite")]
+impl SqliteTimestamp for Option<Timestamp> {
+    type Bind = Option<String>;
+    fn into_sqlite(self) -> Self::Bind {
+        self.map(SqliteTimestamp::into_sqlite)
+    }
+}
+
+#[cfg(feature = "sqlite")]
+pub(crate) fn read_ts_sqlite(row: &sqlx::sqlite::SqliteRow, col: &str) -> StorageResult<Timestamp> {
+    let raw: String = row.try_get(col).map_err(storage_err)?;
+    raw.parse()
+        .map_err(|e| StorageError::msg(format!("invalid timestamp in column `{col}`: {e}")))
+}
+
+#[cfg(feature = "sqlite")]
+pub(crate) fn read_opt_ts_sqlite(
+    row: &sqlx::sqlite::SqliteRow,
+    col: &str,
+) -> StorageResult<Option<Timestamp>> {
+    let raw: Option<String> = row.try_get(col).map_err(storage_err)?;
+    raw.map(|s| {
+        s.parse()
+            .map_err(|e| StorageError::msg(format!("invalid timestamp in column `{col}`: {e}")))
+    })
+    .transpose()
+}
+
+#[cfg(any(feature = "postgres", feature = "mysql"))]
+fn to_offset(ts: Timestamp) -> StorageResult<time::OffsetDateTime> {
+    time::OffsetDateTime::from_unix_timestamp_nanos(ts.as_nanosecond())
+        .map_err(|e| StorageError::msg(format!("timestamp out of range: {e}")))
+}
+
+#[cfg(any(feature = "postgres", feature = "mysql"))]
+fn from_offset(dt: time::OffsetDateTime) -> StorageResult<Timestamp> {
+    Timestamp::from_nanosecond(dt.unix_timestamp_nanos())
+        .map_err(|e| StorageError::msg(format!("timestamp out of range: {e}")))
+}
+
+#[cfg(feature = "postgres")]
+pub(crate) fn ts_postgres<T: PostgresTimestamp>(t: T) -> StorageResult<T::Bind> {
+    t.into_postgres()
+}
+
+#[cfg(feature = "postgres")]
+pub(crate) trait PostgresTimestamp {
+    type Bind;
+    fn into_postgres(self) -> StorageResult<Self::Bind>;
+}
+
+#[cfg(feature = "postgres")]
+impl PostgresTimestamp for Timestamp {
+    type Bind = time::OffsetDateTime;
+    fn into_postgres(self) -> StorageResult<Self::Bind> {
+        to_offset(self)
+    }
+}
+
+#[cfg(feature = "postgres")]
+impl PostgresTimestamp for Option<Timestamp> {
+    type Bind = Option<time::OffsetDateTime>;
+    fn into_postgres(self) -> StorageResult<Self::Bind> {
+        self.map(to_offset).transpose()
+    }
+}
+
+#[cfg(feature = "postgres")]
+pub(crate) fn read_ts_postgres(row: &sqlx::postgres::PgRow, col: &str) -> StorageResult<Timestamp> {
+    let dt: time::OffsetDateTime = row.try_get(col).map_err(storage_err)?;
+    from_offset(dt)
+}
+
+#[cfg(feature = "postgres")]
+pub(crate) fn read_opt_ts_postgres(
+    row: &sqlx::postgres::PgRow,
+    col: &str,
+) -> StorageResult<Option<Timestamp>> {
+    let dt: Option<time::OffsetDateTime> = row.try_get(col).map_err(storage_err)?;
+    dt.map(from_offset).transpose()
 }
 
 #[cfg(feature = "mysql")]
-pub(crate) fn ts_mysql<T: MysqlDatetime>(t: T) -> T::Bind {
+pub(crate) fn ts_mysql<T: MysqlDatetime>(t: T) -> StorageResult<T::Bind> {
     t.into_datetime()
 }
 
 #[cfg(feature = "mysql")]
 pub(crate) trait MysqlDatetime {
     type Bind;
-    fn into_datetime(self) -> Self::Bind;
+    fn into_datetime(self) -> StorageResult<Self::Bind>;
 }
 
 #[cfg(feature = "mysql")]
-impl MysqlDatetime for chrono::DateTime<chrono::Utc> {
-    type Bind = chrono::NaiveDateTime;
-    fn into_datetime(self) -> Self::Bind {
-        self.naive_utc()
+fn to_primitive(ts: Timestamp) -> StorageResult<time::PrimitiveDateTime> {
+    let odt = to_offset(ts)?;
+    Ok(time::PrimitiveDateTime::new(odt.date(), odt.time()))
+}
+
+#[cfg(feature = "mysql")]
+impl MysqlDatetime for Timestamp {
+    type Bind = time::PrimitiveDateTime;
+    fn into_datetime(self) -> StorageResult<Self::Bind> {
+        to_primitive(self)
     }
 }
 
 #[cfg(feature = "mysql")]
-impl MysqlDatetime for Option<chrono::DateTime<chrono::Utc>> {
-    type Bind = Option<chrono::NaiveDateTime>;
-    fn into_datetime(self) -> Self::Bind {
-        self.map(|d| d.naive_utc())
+impl MysqlDatetime for Option<Timestamp> {
+    type Bind = Option<time::PrimitiveDateTime>;
+    fn into_datetime(self) -> StorageResult<Self::Bind> {
+        self.map(to_primitive).transpose()
     }
+}
+
+#[cfg(feature = "mysql")]
+pub(crate) fn read_ts_mysql(row: &sqlx::mysql::MySqlRow, col: &str) -> StorageResult<Timestamp> {
+    let dt: time::PrimitiveDateTime = row.try_get(col).map_err(storage_err)?;
+    from_offset(dt.assume_utc())
+}
+
+#[cfg(feature = "mysql")]
+pub(crate) fn read_opt_ts_mysql(
+    row: &sqlx::mysql::MySqlRow,
+    col: &str,
+) -> StorageResult<Option<Timestamp>> {
+    let dt: Option<time::PrimitiveDateTime> = row.try_get(col).map_err(storage_err)?;
+    dt.map(|d| from_offset(d.assume_utc())).transpose()
 }
 
 pub(crate) fn token_hash_bytes(h: &TokenHash) -> &[u8] {

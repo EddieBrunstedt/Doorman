@@ -1,6 +1,5 @@
 use std::num::NonZeroU32;
 
-use chrono::Duration as ChronoDuration;
 use doorman_core::audit::{AuditEventKind, AuthFailureReason, RedemptionFailureReason, SecretKind};
 use doorman_core::clock::Clock;
 use doorman_core::destructive::{CurrentSession, DestructiveAction};
@@ -11,6 +10,7 @@ use doorman_core::storage::{
     PasskeyChallengeStore, PasskeyStore, PasskeyUse, SessionStore, UserStatus, UserStore,
 };
 use doorman_test_support::request_context;
+use jiff::SignedDuration;
 use webauthn_rs_proto::AuthenticatorTransport;
 
 use crate::common::{
@@ -357,7 +357,7 @@ async fn finish_registration_rejects_expired_challenge() {
         .await
         .expect("start");
     let response = wa.do_registration(ccr);
-    h.clock.advance(ChronoDuration::seconds(301));
+    h.clock.advance(SignedDuration::from_secs(301));
 
     let err = h
         .session_manager
@@ -822,7 +822,7 @@ async fn finish_authentication_audits_expired_challenge_failure() {
         .await
         .expect("start auth");
     let assertion = wa.do_authentication(rcr, &passkey.credential_id);
-    h.clock.advance(ChronoDuration::seconds(301));
+    h.clock.advance(SignedDuration::from_secs(301));
 
     let err = h
         .passkey
@@ -982,7 +982,7 @@ async fn finish_authentication_rejects_expired_challenge() {
         .await
         .expect("start auth");
     let assertion = wa.do_authentication(rcr, &passkey.credential_id);
-    h.clock.advance(ChronoDuration::seconds(301));
+    h.clock.advance(SignedDuration::from_secs(301));
 
     let err = h
         .passkey
@@ -1129,7 +1129,7 @@ async fn remove_passkey_refused_during_recovery_cool_down() {
     let user = make_user(&h, "cool-down@example.com").await;
     let mut wa = authenticator();
     let passkey = register_passkey(&h, user.id, &mut wa, Some("only key")).await;
-    let cool_down_until = h.clock.now() + ChronoDuration::hours(24);
+    let cool_down_until = h.clock.now() + SignedDuration::from_hours(24);
     let in_cool_down = session_in_cool_down_for(&h, &user, cool_down_until).await;
     let mail_before = h.email.sent().len();
 
@@ -1157,7 +1157,7 @@ async fn remove_passkey_refused_during_recovery_cool_down() {
         "no removal notice is sent when the gate trips",
     );
 
-    h.clock.advance(ChronoDuration::hours(25));
+    h.clock.advance(SignedDuration::from_hours(25));
     h.session_manager
         .perform(
             &in_cool_down,
@@ -1234,7 +1234,7 @@ async fn removing_a_passkey_ends_the_sessions_it_started() {
         .expect("the user removes the passkey the recovery registered");
     assert_eq!(outcome, CurrentSession::Kept);
 
-    h.clock.advance(ChronoDuration::hours(25));
+    h.clock.advance(SignedDuration::from_hours(25));
     let still_there = h
         .session_manager
         .resolve(&recovered.session.token, &RequestTransport::Cookie)
@@ -1610,7 +1610,7 @@ async fn rename_passkey_allowed_during_recovery_cool_down() {
     let user = make_user(&h, "cool-down-rename@example.com").await;
     let mut wa = authenticator();
     let passkey = register_passkey(&h, user.id, &mut wa, Some("only key")).await;
-    let cool_down_until = h.clock.now() + ChronoDuration::hours(24);
+    let cool_down_until = h.clock.now() + SignedDuration::from_hours(24);
     let in_cool_down = session_in_cool_down_for(&h, &user, cool_down_until).await;
 
     let updated = h
@@ -1800,7 +1800,7 @@ async fn expired_registrations_do_not_count_toward_the_pending_cap() {
         .start_passkey_registration(&session_for(&h, &user).await, None, request_context())
         .await
         .expect("first pending allowed");
-    h.clock.advance(ChronoDuration::seconds(301));
+    h.clock.advance(SignedDuration::from_secs(301));
 
     h.session_manager
         .start_passkey_registration(&session_for(&h, &user).await, None, request_context())

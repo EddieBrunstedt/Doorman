@@ -1,4 +1,3 @@
-use chrono::{DateTime, Duration, TimeZone as _, Utc};
 use doorman_core::purge::PurgeSummary;
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
@@ -7,6 +6,7 @@ use doorman_core::storage::{
     StoredPasskeyRegistration, UsedDpopProof, UserId,
 };
 use doorman_redb::RedbStorage;
+use jiff::{SignedDuration, Timestamp};
 use redb::{
     Database, ReadableDatabase as _, ReadableTable as _, ReadableTableMetadata as _,
     TableDefinition, TableHandle as _,
@@ -20,15 +20,13 @@ const ROW_TABLES: [&str; 5] = [
     "dpop_proofs",
 ];
 
-fn now() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0)
-        .single()
-        .expect("valid timestamp")
+fn now() -> Timestamp {
+    "2100-01-01T00:00:00Z".parse().expect("valid timestamp")
 }
 
 // One row in every expiring table, each with its own owner, so no email link replaces another.
-async fn seed(stores: &ExpiringStores, tag: &str, expires_at: DateTime<Utc>) -> SessionId {
-    let created_at = expires_at - Duration::hours(2);
+async fn seed(stores: &ExpiringStores, tag: &str, expires_at: Timestamp) -> SessionId {
+    let created_at = expires_at - SignedDuration::from_hours(2);
     let session = Session {
         id: SessionId::new(),
         user_id: UserId::new(),
@@ -141,9 +139,9 @@ async fn purge_removes_rows_that_no_longer_decode_at_their_deadline() {
     let stores = storage.expiring();
     let db = storage.database();
 
-    let garbled = seed(&stores, "garbled", now() + Duration::hours(1)).await;
+    let garbled = seed(&stores, "garbled", now() + SignedDuration::from_hours(1)).await;
     garble_every_row(&db);
-    seed(&stores, "expired", now() - Duration::hours(1)).await;
+    seed(&stores, "expired", now() - SignedDuration::from_hours(1)).await;
     assert!(
         stores.sessions.find_session_by_id(garbled).await.is_err(),
         "a garbled row no longer decodes",
@@ -157,7 +155,9 @@ async fn purge_removes_rows_that_no_longer_decode_at_their_deadline() {
         "the garbled rows outlive the purge"
     );
 
-    let past_deadline = stores.purge_all_expired(now() + Duration::hours(2)).await;
+    let past_deadline = stores
+        .purge_all_expired(now() + SignedDuration::from_hours(2))
+        .await;
     assert_purged_one_of_each(&past_deadline);
 
     let rtxn = db.begin_read().expect("read");

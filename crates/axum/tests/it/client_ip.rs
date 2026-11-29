@@ -7,12 +7,12 @@ use axum::extract::ConnectInfo;
 use axum::http::{HeaderValue, Request, StatusCode};
 use axum::response::Response;
 use axum::{Json, Router, routing::get};
-use chrono::{Duration, TimeZone, Utc};
 use doorman_axum::prelude::*;
 use doorman_core::audit::{Actor, AuditEventKind};
 use doorman_core::memory::{InMemoryRateLimiter, InMemoryStorage};
 use doorman_core::rate_limit::RateLimits;
 use doorman_test_support::{CapturingEmailSender, InMemoryAuditSink, MockClock, relying_party};
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -21,9 +21,7 @@ const ORIGIN: &str = "http://localhost:8080";
 
 fn clock() -> Arc<MockClock> {
     Arc::new(MockClock::new(
-        Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0)
-            .single()
-            .expect("timestamp"),
+        "2026-01-01T00:00:00Z".parse().expect("timestamp"),
     ))
 }
 
@@ -170,7 +168,7 @@ async fn socket_buckets_ignore_ports_and_normalize_mapped_ipv4() {
             StatusCode::OK
         );
     }
-    clock.advance(Duration::seconds(60));
+    clock.advance(SignedDuration::from_secs(60));
     assert_eq!(
         send(&app, request(START, Some("192.0.2.1:1000"), None))
             .await
@@ -349,7 +347,7 @@ async fn signup_session_and_audit_record_the_peer_despite_spoofing() {
 
     let proof = auth
         .key()
-        .presented("GET", "/me", Some(&auth.token), chrono::Utc::now());
+        .presented("GET", "/me", Some(&auth.token), Timestamp::now());
     let key = app
         .sessions
         .prove_dpop(&proof, Some(&auth.token))

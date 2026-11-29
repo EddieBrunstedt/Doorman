@@ -1,17 +1,17 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, Utc};
 use doorman_core::session::{IssuedSession, ResolvedSession};
 use doorman_core::storage::{
     ClientIp, PasskeySummary, SessionId, SessionSummary, SessionTransport, User, UserId,
 };
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserDto {
     pub id: UserId,
     pub email: Option<String>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub passkey_count: u64,
 }
 
@@ -31,8 +31,8 @@ pub struct SessionDto {
     pub id: SessionId,
     pub credential_id: String,
     pub transport: SessionTransport,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
     pub ip: ClientIp,
     pub user_agent: Option<String>,
     pub device_label: Option<String>,
@@ -140,8 +140,8 @@ impl DpopAuthResponse {
 pub struct PasskeyDto {
     pub credential_id: String,
     pub name: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub last_used_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub last_used_at: Option<Timestamp>,
     pub aaguid: Option<String>,
     pub transports: Vec<String>,
     pub backup_eligible: bool,
@@ -261,12 +261,9 @@ pub struct PasskeyAuthenticateFinishRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+
     fn session_with_ua(ua: Option<&str>) -> SessionSummary {
-        let now = Utc
-            .with_ymd_and_hms(2026, 1, 1, 0, 0, 0)
-            .single()
-            .expect("valid timestamp");
+        let now: Timestamp = "2026-01-01T00:00:00Z".parse().expect("valid timestamp");
         SessionSummary {
             id: SessionId::new(),
             user_id: UserId::new(),
@@ -287,10 +284,7 @@ mod tests {
         UserDto {
             id: UserId::new(),
             email: Some("user@example.com".to_string()),
-            created_at: Utc
-                .with_ymd_and_hms(2026, 1, 1, 0, 0, 0)
-                .single()
-                .expect("valid timestamp"),
+            created_at: "2026-01-01T00:00:00Z".parse().expect("valid timestamp"),
             passkey_count: 1,
         }
     }

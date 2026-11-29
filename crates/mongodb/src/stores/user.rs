@@ -1,7 +1,7 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::storage::{User, UserId, UserStatus, UserStore};
+use jiff::Timestamp;
 use mongodb::bson::{Document, doc};
 
 use crate::db::{Coll, err};
@@ -56,7 +56,7 @@ impl UserStore for MongoUserStore {
         &self,
         id: UserId,
         status: UserStatus,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> StorageResult<()> {
         let mut set = doc! {
             "status": model::user_status_to_str(&status),
@@ -72,12 +72,7 @@ impl UserStore for MongoUserStore {
         self.update(id, update).await
     }
 
-    async fn set_user_email(
-        &self,
-        id: UserId,
-        email: &str,
-        at: DateTime<Utc>,
-    ) -> StorageResult<()> {
+    async fn set_user_email(&self, id: UserId, email: &str, at: Timestamp) -> StorageResult<()> {
         let update = doc! {
             "$set": {
                 "email": email,
@@ -87,7 +82,7 @@ impl UserStore for MongoUserStore {
         self.update(id, update).await
     }
 
-    async fn mark_signed_up(&self, id: UserId, at: DateTime<Utc>) -> StorageResult<()> {
+    async fn mark_signed_up(&self, id: UserId, at: Timestamp) -> StorageResult<()> {
         let update = doc! {
             "$set": {
                 "signed_up_at": model::to_bson_dt(at),

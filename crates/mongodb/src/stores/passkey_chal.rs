@@ -1,10 +1,10 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use doorman_core::error::StorageResult;
 use doorman_core::storage::{
     PasskeyChallengeStore, StoredPasskeyAuthentication, StoredPasskeyRegistration, TokenHash,
     UserId,
 };
+use jiff::Timestamp;
 use mongodb::bson::doc;
 
 use crate::db::{Coll, err};
@@ -95,7 +95,7 @@ impl PasskeyChallengeStore for MongoPasskeyChallengeStore {
         }
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         let filter = doc! { "expires_at": { "$lte": to_bson_dt(now) } };
         let reg_result = self
             .registrations

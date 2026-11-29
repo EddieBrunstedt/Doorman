@@ -1,7 +1,7 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use doorman_core::error::StorageResult;
 use doorman_core::storage::{Session, SessionId, SessionStore, TokenHash, UserId};
+use jiff::Timestamp;
 use mongodb::bson::spec::BinarySubtype;
 use mongodb::bson::{Binary, Bson, doc};
 
@@ -31,8 +31,8 @@ impl SessionStore for MongoSessionStore {
     async fn touch_session(
         &self,
         id: SessionId,
-        last_used_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        last_used_at: Timestamp,
+        expires_at: Timestamp,
     ) -> StorageResult<()> {
         let filter = doc! { "_id": model::session_id_str(id) };
         let update = doc! {
@@ -113,7 +113,7 @@ impl SessionStore for MongoSessionStore {
         Ok(result.deleted_count)
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         let filter = doc! { "expires_at": { "$lte": to_bson_dt(now) } };
         let result = self.coll.delete_many(filter).await.map_err(err)?;
         Ok(result.deleted_count)

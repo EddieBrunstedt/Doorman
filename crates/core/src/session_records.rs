@@ -1,7 +1,7 @@
 use std::ops::Deref;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::audit::{Actor, AuditDispatch, AuditEventKind};
 use crate::clock::Clock;
@@ -202,7 +202,7 @@ impl SessionRecords {
         max: u32,
         cool_down: RecoveryCoolDown,
         actor: Actor,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<()> {
         let active = self.list_summaries_for_user(user_id).await?;
         let max = max as usize;
@@ -246,7 +246,7 @@ impl SessionRecords {
         Ok(stored.is_some_and(|session| session.user_id == user_id && session.expires_at > now))
     }
 
-    async fn slide(&self, session: Session, now: DateTime<Utc>) -> Session {
+    async fn slide(&self, session: Session, now: Timestamp) -> Session {
         if !self.config.expiry.slide_due(session.last_used_at, now) {
             return session;
         }
@@ -397,7 +397,7 @@ impl SessionRecords {
 
 // An expired row reads like a missing one, so the answer doesn't depend on whether the store has
 // dropped it yet.
-fn live(stored: Option<Session>, now: DateTime<Utc>) -> Option<Session> {
+fn live(stored: Option<Session>, now: Timestamp) -> Option<Session> {
     let Some(session) = stored else {
         tracing::warn!(outcome = "not_found", "session validate failed");
         return None;

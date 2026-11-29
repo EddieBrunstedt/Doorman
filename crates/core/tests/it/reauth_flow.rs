@@ -97,7 +97,7 @@ async fn every_destructive_action_refuses_cool_down_before_the_policy_asks_for_a
             let current = alice.session.session.clone();
             let policy = if gated { "gated" } else { "disabled" };
 
-            let cool_down_until = h.clock.now() + chrono::Duration::hours(1);
+            let cool_down_until = h.clock.now() + jiff::SignedDuration::from_hours(1);
             let in_cool_down = session_in_cool_down_for(&h, &alice.user, cool_down_until).await;
             let proof = fresh_proof(&h, &in_cool_down, &mut alice.authenticator).await;
             let refused = perform(&h, &in_cool_down, action.clone(), Some(proof)).await;
@@ -172,7 +172,7 @@ async fn adding_a_passkey_needs_a_proof_whenever_any_action_does() {
 async fn a_session_in_recovery_cool_down_still_needs_a_proof_to_add_a_passkey() {
     let h = gated_harness();
     let mut alice = logged_in_user(&h, "alice@example.com").await;
-    let until = h.clock.now() + chrono::Duration::hours(1);
+    let until = h.clock.now() + jiff::SignedDuration::from_hours(1);
     let in_cool_down = session_in_cool_down_for(&h, &alice.user, until).await;
 
     // A passkey added here would leave cool-down at `until` and could then re-authenticate, so a
@@ -214,7 +214,7 @@ async fn adding_a_passkey_in_cool_down_names_cool_down_when_no_passkey_can_reaut
     let h = gated_harness();
     let user = make_user(&h, "recovered@example.com").await;
     let mut recovered_wa = authenticator();
-    let until = h.clock.now() + chrono::Duration::hours(1);
+    let until = h.clock.now() + jiff::SignedDuration::from_hours(1);
     register_passkey_in_cool_down(&h, &user, &mut recovered_wa, until).await;
     let in_cool_down = session_in_cool_down_for(&h, &user, until).await;
 
@@ -229,7 +229,7 @@ async fn adding_a_passkey_in_cool_down_names_cool_down_when_no_passkey_can_reaut
 
     // Once the cool-down lapses, the same session is asked for a proof and the recovered passkey
     // can provide it.
-    h.clock.advance(chrono::Duration::hours(1));
+    h.clock.advance(jiff::SignedDuration::from_hours(1));
     let refused = h
         .session_manager
         .start_passkey_registration(&in_cool_down, None, request_context())
@@ -270,7 +270,7 @@ async fn a_gated_step_names_why_reauth_is_impossible_when_no_passkey_can_reauthe
     // holds is in cool-down.
     let only_cool_down = make_user(&h, "only-cool-down@example.com").await;
     let mut wa = authenticator();
-    let until = h.clock.now() + chrono::Duration::hours(1);
+    let until = h.clock.now() + jiff::SignedDuration::from_hours(1);
     register_passkey_in_cool_down(&h, &only_cool_down, &mut wa, until).await;
     let ordinary = session_for(&h, &only_cool_down).await;
     let refused = perform(&h, &ordinary, DestructiveAction::DeleteUser, None).await;
@@ -334,7 +334,7 @@ async fn successful_reauth_records_the_passkey_use() {
     let mut wa = authenticator();
     let registered = register_passkey(&h, user.id, &mut wa, Some("device")).await;
     let session = session_for(&h, &user).await;
-    h.clock.advance(chrono::Duration::minutes(1));
+    h.clock.advance(jiff::SignedDuration::from_mins(1));
 
     let proof = fresh_proof(&h, &session, &mut wa).await;
     perform(
@@ -563,7 +563,7 @@ async fn expired_challenge_is_rejected() {
         .await
         .expect("reauth start");
     let assertion = wa.do_scoped_authentication(options);
-    h.clock.advance(chrono::Duration::minutes(6));
+    h.clock.advance(jiff::SignedDuration::from_mins(6));
 
     let err = h
         .session_manager
@@ -669,7 +669,7 @@ async fn logging_out_passes_no_gate() {
         let h = gated_harness();
         let alice = logged_in_user(&h, "owner@example.com").await;
         let current = if in_cool_down {
-            let until = h.clock.now() + chrono::Duration::hours(1);
+            let until = h.clock.now() + jiff::SignedDuration::from_hours(1);
             session_in_cool_down_for(&h, &alice.user, until).await
         } else {
             alice.session.session.clone()
@@ -704,7 +704,7 @@ async fn revoking_the_acting_session_as_another_is_refused_before_the_gate() {
             let h = gated_harness();
             let mut alice = logged_in_user(&h, "owner@example.com").await;
             let current = if in_cool_down {
-                let until = h.clock.now() + chrono::Duration::hours(1);
+                let until = h.clock.now() + jiff::SignedDuration::from_hours(1);
                 session_in_cool_down_for(&h, &alice.user, until).await
             } else {
                 alice.session.session.clone()
@@ -753,7 +753,7 @@ async fn register_passkey_in_cool_down(
     h: &Harness,
     user: &doorman_core::storage::User,
     wa: &mut common::ResidentAuthenticator,
-    cool_down_until: chrono::DateTime<chrono::Utc>,
+    cool_down_until: jiff::Timestamp,
 ) -> StoredPasskey {
     let session = session_in_cool_down_for(h, user, cool_down_until).await;
     // A fixture gives the user a passkey in cool-down whatever reauthentication policy the test
@@ -792,7 +792,7 @@ async fn a_passkey_in_recovery_cool_down_cannot_reauthenticate() {
     let current = alice.session.session.clone();
     assert!(!current.is_in_recovery_cool_down());
     let mut recovered_wa = authenticator();
-    let until = h.clock.now() + chrono::Duration::hours(1);
+    let until = h.clock.now() + jiff::SignedDuration::from_hours(1);
     let recovered = register_passkey_in_cool_down(&h, &alice.user, &mut recovered_wa, until).await;
 
     let (challenge_id, options) = h
@@ -844,7 +844,7 @@ async fn reauth_start_is_refused_when_every_passkey_is_in_recovery_cool_down() {
     let h = gated_harness();
     let user = make_user(&h, "alice@example.com").await;
     let mut wa = authenticator();
-    let until = h.clock.now() + chrono::Duration::hours(1);
+    let until = h.clock.now() + jiff::SignedDuration::from_hours(1);
     register_passkey_in_cool_down(&h, &user, &mut wa, until).await;
     let current = session_for(&h, &user).await;
 
@@ -863,11 +863,11 @@ async fn a_passkey_reauthenticates_once_its_recovery_cool_down_lapses() {
     let h = gated_harness();
     let user = make_user(&h, "alice@example.com").await;
     let mut wa = authenticator();
-    let until = h.clock.now() + chrono::Duration::hours(1);
+    let until = h.clock.now() + jiff::SignedDuration::from_hours(1);
     register_passkey_in_cool_down(&h, &user, &mut wa, until).await;
     let current = session_for(&h, &user).await;
 
-    h.clock.advance(chrono::Duration::hours(1));
+    h.clock.advance(jiff::SignedDuration::from_hours(1));
     let proof = fresh_proof(&h, &current, &mut wa).await;
     let performed = perform(&h, &current, DestructiveAction::DeleteUser, Some(proof)).await;
     assert!(

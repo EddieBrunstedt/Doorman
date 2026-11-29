@@ -98,7 +98,7 @@ async fn signup_login_recovery_round_trip() {
     let mut authenticator = ResidentAuthenticator::new(&origin);
     let key = DpopClient::new(api.as_str());
     let proof = |method: &str, path: &str, token: Option<&str>| {
-        key.proof(method, path, token, chrono::Utc::now())
+        key.proof(method, path, token, jiff::Timestamp::now())
     };
 
     let request = client

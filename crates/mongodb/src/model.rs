@@ -1,9 +1,9 @@
-use chrono::{DateTime, Utc};
 use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::storage::{
     EmailLink, Session, SessionId, StoredPasskey, StoredPasskeyAuthentication,
     StoredPasskeyRegistration, TokenHash, UsedDpopProof, User, UserId,
 };
+use jiff::Timestamp;
 use mongodb::bson::spec::BinarySubtype;
 use mongodb::bson::{Binary, Bson, DateTime as BsonDateTime, Document, doc};
 use uuid::Uuid;
@@ -16,13 +16,13 @@ fn wrong_type(key: &str, want: &str) -> StorageError {
     StorageError::msg(format!("field `{key}` is not a {want}"))
 }
 
-pub(crate) fn to_bson_dt(dt: DateTime<Utc>) -> BsonDateTime {
-    BsonDateTime::from_millis(dt.timestamp_millis())
+pub(crate) fn to_bson_dt(dt: Timestamp) -> BsonDateTime {
+    BsonDateTime::from_millis(dt.as_millisecond())
 }
 
-fn from_bson_dt(key: &str, dt: BsonDateTime) -> StorageResult<DateTime<Utc>> {
-    DateTime::from_timestamp_millis(dt.timestamp_millis())
-        .ok_or_else(|| StorageError::msg(format!("field `{key}` is out of chrono's date range")))
+fn from_bson_dt(key: &str, dt: BsonDateTime) -> StorageResult<Timestamp> {
+    Timestamp::from_millisecond(dt.timestamp_millis())
+        .map_err(|_| StorageError::msg(format!("field `{key}` is out of jiff's date range")))
 }
 
 fn to_binary(bytes: Vec<u8>) -> Binary {
@@ -55,7 +55,7 @@ pub(crate) fn get_opt_str(doc: &Document, key: &str) -> StorageResult<Option<Str
     }
 }
 
-pub(crate) fn get_dt(doc: &Document, key: &str) -> StorageResult<DateTime<Utc>> {
+pub(crate) fn get_dt(doc: &Document, key: &str) -> StorageResult<Timestamp> {
     match doc.get(key) {
         Some(Bson::DateTime(dt)) => from_bson_dt(key, *dt),
         Some(_) => Err(wrong_type(key, "DateTime")),
@@ -63,7 +63,7 @@ pub(crate) fn get_dt(doc: &Document, key: &str) -> StorageResult<DateTime<Utc>> 
     }
 }
 
-pub(crate) fn get_opt_dt(doc: &Document, key: &str) -> StorageResult<Option<DateTime<Utc>>> {
+pub(crate) fn get_opt_dt(doc: &Document, key: &str) -> StorageResult<Option<Timestamp>> {
     match doc.get(key) {
         None | Some(Bson::Null) => Ok(None),
         Some(Bson::DateTime(dt)) => from_bson_dt(key, *dt).map(Some),
@@ -376,7 +376,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn date_outside_chronos_range_is_an_error() {
+    fn date_outside_jiffs_range_is_an_error() {
         let doc = doc! { "at": BsonDateTime::MAX };
         assert!(get_dt(&doc, "at").is_err());
         assert!(get_opt_dt(&doc, "at").is_err());

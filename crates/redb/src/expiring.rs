@@ -2,9 +2,9 @@ use std::marker::PhantomData;
 
 use crate::db::{self, err};
 use crate::rows::{self, Stored};
-use chrono::{DateTime, Utc};
 use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::storage::UserId;
+use jiff::Timestamp;
 use redb::{
     ReadOnlyTable, ReadTransaction, ReadableTable, Table, TableDefinition, TableError,
     WriteTransaction,
@@ -47,7 +47,7 @@ pub(crate) trait Expiring: Stored {
 
     fn key(&self) -> String;
 
-    fn deadline(&self) -> DateTime<Utc>;
+    fn deadline(&self) -> Timestamp;
 
     fn owner(&self) -> Option<UserId> {
         None
@@ -68,10 +68,11 @@ struct Deadline {
 impl Deadline {
     const LEN: usize = 12;
 
-    fn at(at: DateTime<Utc>) -> Self {
+    fn at(at: Timestamp) -> Self {
+        let nanos = at.as_nanosecond();
         Self {
-            secs: at.timestamp(),
-            nanos: at.timestamp_subsec_nanos(),
+            secs: nanos.div_euclid(1_000_000_000) as i64,
+            nanos: nanos.rem_euclid(1_000_000_000) as u32,
         }
     }
 
@@ -232,7 +233,7 @@ impl<'txn, R: Expiring> Writer<'txn, R> {
 
     // Reads only the deadline index, never a row, so it costs the number of rows due rather than
     // the size of the table.
-    pub(crate) fn purge(&mut self, now: DateTime<Utc>) -> StorageResult<u64> {
+    pub(crate) fn purge(&mut self, now: Timestamp) -> StorageResult<u64> {
         let now = Deadline::at(now);
         let mut due = Vec::new();
         for entry in self.deadlines.iter().map_err(err)? {
@@ -338,9 +339,9 @@ impl<R: Expiring> Reader<R> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
     use doorman_core::session::hash_token;
     use doorman_core::storage::{Session, SessionId, SessionTransport};
+    use jiff::SignedDuration;
     use redb::backends::InMemoryBackend;
     use redb::{Database, ReadableDatabase as _, ReadableTableMetadata as _};
 
@@ -354,15 +355,15 @@ mod tests {
         db
     }
 
-    fn session(user_id: UserId, expires_at: DateTime<Utc>) -> Session {
+    fn session(user_id: UserId, expires_at: Timestamp) -> Session {
         Session {
             id: SessionId::new(),
             user_id,
             credential_id: b"cred".to_vec(),
             token_hash: hash_token(&SessionId::new().to_string()),
             transport: SessionTransport::Cookie,
-            created_at: expires_at - Duration::hours(1),
-            last_used_at: expires_at - Duration::hours(1),
+            created_at: expires_at - SignedDuration::from_hours(1),
+            last_used_at: expires_at - SignedDuration::from_hours(1),
             expires_at,
             ip: "192.0.2.1".parse().expect("client IP"),
             user_agent: None,
@@ -396,8 +397,8 @@ mod tests {
     fn removing_an_owners_rows_does_not_decode_them() {
         let db = database();
         let user_id = UserId::new();
-        let now = Utc::now();
-        let stale = session(user_id, now + Duration::hours(1));
+        let now = Timestamp::now();
+        let stale = session(user_id, now + SignedDuration::from_hours(1));
 
         let wtxn = db.begin_write().expect("write");
         {
@@ -405,7 +406,7 @@ mod tests {
             assert!(sessions.insert(&stale).expect("insert"));
             assert!(
                 sessions
-                    .insert(&session(user_id, now + Duration::hours(2)))
+                    .insert(&session(user_id, now + SignedDuration::from_hours(2)))
                     .expect("insert")
             );
             // Stands in for a row written by an older shape of core's type.

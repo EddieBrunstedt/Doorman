@@ -1,7 +1,7 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::storage::{User, UserId, UserStatus, UserStore};
+use jiff::Timestamp;
 
 use redb::ReadableTable as _;
 
@@ -118,7 +118,7 @@ impl UserStore for RedbUserStore {
         &self,
         id: UserId,
         status: UserStatus,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> StorageResult<()> {
         self.modify(id, move |user, _| {
             user.status = status;
@@ -128,12 +128,7 @@ impl UserStore for RedbUserStore {
         .await
     }
 
-    async fn set_user_email(
-        &self,
-        id: UserId,
-        email: &str,
-        at: DateTime<Utc>,
-    ) -> StorageResult<()> {
+    async fn set_user_email(&self, id: UserId, email: &str, at: Timestamp) -> StorageResult<()> {
         let email = email.to_owned();
         let user_key = id.0.to_string();
         self.modify(id, move |user, email_guard| {
@@ -155,7 +150,7 @@ impl UserStore for RedbUserStore {
         .await
     }
 
-    async fn mark_signed_up(&self, id: UserId, at: DateTime<Utc>) -> StorageResult<()> {
+    async fn mark_signed_up(&self, id: UserId, at: Timestamp) -> StorageResult<()> {
         self.modify(id, move |user, _| {
             user.signed_up_at = Some(at);
             user.updated_at = at;

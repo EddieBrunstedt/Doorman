@@ -1,7 +1,7 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use doorman_core::error::StorageResult;
 use doorman_core::storage::{DpopProofStore, UsedDpopProof};
+use jiff::Timestamp;
 
 use crate::db::{self, RedbHandle};
 use crate::expiring::{Expiring, Family, Writer};
@@ -13,7 +13,7 @@ impl Expiring for UsedDpopProof {
         db::hex_bytes(&self.id.0)
     }
 
-    fn deadline(&self) -> DateTime<Utc> {
+    fn deadline(&self) -> Timestamp {
         self.expires_at
     }
 }
@@ -36,7 +36,7 @@ impl DpopProofStore for RedbDpopProofStore {
             .await
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         self.handle
             .write(move |wtxn| Writer::<UsedDpopProof>::open(wtxn)?.purge(now))
             .await

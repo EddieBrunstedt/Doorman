@@ -18,7 +18,7 @@ workspace = true
 all-features = true
 
 [dependencies]
-chrono.workspace = true
 doorman-core = { path = "../core", version = "0.1.0" }
+jiff.workspace = true
 tokio.workspace = true
 uuid.workspace = true

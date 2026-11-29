@@ -111,7 +111,7 @@ async fn a_dpop_token_is_no_session_without_a_proof_from_its_key() {
     let proof = |path: &str| {
         session
             .key()
-            .proof("GET", path, Some(&session.token), chrono::Utc::now())
+            .proof("GET", path, Some(&session.token), jiff::Timestamp::now())
     };
     let used = proof("/me");
     let cases = [

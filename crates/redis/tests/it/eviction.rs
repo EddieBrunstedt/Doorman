@@ -1,9 +1,9 @@
 use crate::common;
 
 use crate::common::{Backend, link, registration, session};
-use chrono::{Duration, Utc};
 use doorman_core::storage::UserId;
 use doorman_redis::{ConnectError, EvictionPolicyError};
+use jiff::{SignedDuration, Timestamp};
 
 async fn run_a_server_that_may_evict_is_refused(backend: Backend) {
     let (_node, server) = common::start(backend).await;
@@ -54,7 +54,7 @@ async fn run_a_full_server_still_deletes_a_users_rows(backend: Backend) {
         .await
         .expiring();
     let user = UserId::new();
-    let deadline = Utc::now() + Duration::hours(1);
+    let deadline = Timestamp::now() + SignedDuration::from_hours(1);
     let live = session(user, "full-server", deadline);
     stores
         .sessions

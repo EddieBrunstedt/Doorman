@@ -3,7 +3,6 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::http::{Method, StatusCode};
-use chrono::{DateTime, Utc};
 use doorman_core::clock::Clock;
 use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::lifetime::Lifetime;
@@ -11,6 +10,7 @@ use doorman_core::memory::InMemoryStorage;
 use doorman_core::session::{IdleTimeout, SessionConfig, SessionExpiry};
 use doorman_core::storage::{Session, SessionId, SessionStore, TokenHash, UserId, UserStatus};
 use doorman_test_support::{MockClock, lifetime};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::common::{
     Client, ResidentAuthenticator, TestApp, TestSession, harness_core, insecure_cookie, rp_origin,
@@ -136,8 +136,13 @@ async fn starting_a_session_replaces_the_cookie_the_request_carried() {
 async fn a_refused_login_sets_no_cookie() {
     let app = TestApp::new();
     let (auth, mut authenticator) = app.signup("alice@example.com").await;
-    app.set_user_status(auth.user.id, UserStatus::Disabled { at: Utc::now() })
-        .await;
+    app.set_user_status(
+        auth.user.id,
+        UserStatus::Disabled {
+            at: Timestamp::now(),
+        },
+    )
+    .await;
     let credential_id = authenticator.credential_ids()[0].clone();
 
     let login = app
@@ -175,7 +180,7 @@ fn sliding_app(clock: Arc<MockClock>) -> TestApp {
 
 #[tokio::test]
 async fn a_session_cookie_lives_until_the_absolute_deadline_despite_an_idle_timeout() {
-    let app = sliding_app(Arc::new(MockClock::new(Utc::now())));
+    let app = sliding_app(Arc::new(MockClock::new(Timestamp::now())));
     let (_, mut authenticator) = app.signup("alice@example.com").await;
     let credential_id = authenticator.credential_ids()[0].clone();
 
@@ -194,11 +199,11 @@ async fn a_session_cookie_lives_until_the_absolute_deadline_despite_an_idle_time
 #[tokio::test]
 async fn a_slid_session_sets_no_cookie() {
     for client in [Client::Browser, Client::Dpop] {
-        let clock = Arc::new(MockClock::new(Utc::now()));
+        let clock = Arc::new(MockClock::new(Timestamp::now()));
         let app = sliding_app(clock.clone());
         let session = app.session_as(client, "alice@example.com").await;
 
-        clock.advance(chrono::Duration::minutes(2));
+        clock.advance(SignedDuration::from_mins(2));
         let slid = app.get("/me").session(&session).send().await;
 
         assert_eq!(slid.status, StatusCode::OK, "{client:?}");
@@ -214,14 +219,12 @@ async fn log_out(app: &TestApp, session: &TestSession) {
 #[tokio::test]
 async fn a_token_without_a_live_session_is_refused_and_sets_no_cookie() {
     for client in [Client::Browser, Client::Dpop] {
-        let clock = Arc::new(MockClock::new(Utc::now()));
+        let clock = Arc::new(MockClock::new(Timestamp::now()));
         let app = sliding_app(clock.clone());
         let revoked = app.session_as(client, "alice@example.com").await;
         log_out(&app, &revoked).await;
         let idled_out = app.session_as(client, "bob@example.com").await;
-        clock.advance(
-            chrono::Duration::from_std(IDLE).expect("idle") + chrono::Duration::seconds(1),
-        );
+        clock.advance(SignedDuration::try_from(IDLE).expect("idle") + SignedDuration::from_secs(1));
 
         for (name, session) in [("revoked", &revoked), ("idled out", &idled_out)] {
             let reply = app.get("/me").session(session).send().await;
@@ -257,12 +260,7 @@ impl SessionStore for UnavailableSessionStore {
         unavailable()
     }
 
-    async fn touch_session(
-        &self,
-        _: SessionId,
-        _: DateTime<Utc>,
-        _: DateTime<Utc>,
-    ) -> StorageResult<()> {
+    async fn touch_session(&self, _: SessionId, _: Timestamp, _: Timestamp) -> StorageResult<()> {
         unavailable()
     }
 
@@ -294,7 +292,7 @@ impl SessionStore for UnavailableSessionStore {
         unavailable()
     }
 
-    async fn purge_expired(&self, _: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, _: Timestamp) -> StorageResult<u64> {
         unavailable()
     }
 }

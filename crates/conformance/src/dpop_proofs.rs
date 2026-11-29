@@ -1,11 +1,11 @@
-use chrono::{DateTime, Utc};
 use doorman_core::session::hash_token;
 use doorman_core::storage::{DpopProofId, ExpiringStores, UsedDpopProof};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::fixtures::{RACERS, days, present};
 
-fn proof(expires_at: DateTime<Utc>) -> UsedDpopProof {
+fn proof(expires_at: Timestamp) -> UsedDpopProof {
     UsedDpopProof {
         id: DpopProofId(hash_token(&Uuid::new_v4().to_string()).0),
         expires_at,

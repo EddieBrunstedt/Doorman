@@ -3,10 +3,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use axum::http::StatusCode;
-use chrono::{DateTime, Utc};
 use doorman_core::error::StorageResult;
 use doorman_core::memory::InMemoryStorage;
 use doorman_core::storage::{Session, SessionId, SessionStore, TokenHash, UserId};
+use jiff::Timestamp;
 
 use crate::common::{Client, TestApp, harness_core};
 
@@ -72,8 +72,8 @@ impl SessionStore for CountingSessionStore {
     async fn touch_session(
         &self,
         id: SessionId,
-        last_used_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        last_used_at: Timestamp,
+        expires_at: Timestamp,
     ) -> StorageResult<()> {
         self.inner.touch_session(id, last_used_at, expires_at).await
     }
@@ -113,7 +113,7 @@ impl SessionStore for CountingSessionStore {
             .await
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         self.inner.purge_expired(now).await
     }
 }

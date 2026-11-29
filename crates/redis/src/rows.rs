@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use doorman_core::encoding::{
     authentication_purpose_from_str, authentication_purpose_to_str, client_ip_from_str,
     purpose_from_str, purpose_to_str, registration_purpose_from_str, registration_purpose_to_str,
@@ -9,6 +8,7 @@ use doorman_core::storage::{
     DpopProofId, EmailLink, JwkThumbprint, Session, SessionId, StoredPasskeyAuthentication,
     StoredPasskeyRegistration, TokenHash, UsedDpopProof, UserId,
 };
+use jiff::Timestamp;
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
@@ -68,12 +68,12 @@ pub(crate) struct SessionRow {
     token_hash: Hex<[u8; 32]>,
     transport: String,
     dpop_jkt: Option<Hex<[u8; 32]>>,
-    created_at: DateTime<Utc>,
-    last_used_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    created_at: Timestamp,
+    last_used_at: Timestamp,
+    expires_at: Timestamp,
     ip: String,
     user_agent: Option<String>,
-    recovery_cool_down_until: Option<DateTime<Utc>>,
+    recovery_cool_down_until: Option<Timestamp>,
 }
 
 impl Stored for Session {
@@ -135,8 +135,8 @@ pub(crate) struct EmailLinkRow {
     owner_email: Option<String>,
     new_email: Option<String>,
     session_id: Option<Uuid>,
-    created_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    created_at: Timestamp,
+    expires_at: Timestamp,
 }
 
 impl Stored for EmailLink {
@@ -186,9 +186,9 @@ pub(crate) struct PasskeyRegistrationRow {
     user_id: Uuid,
     state: Hex<Vec<u8>>,
     owner_email: Option<String>,
-    created_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
-    recovery_cool_down_until: Option<DateTime<Utc>>,
+    created_at: Timestamp,
+    expires_at: Timestamp,
+    recovery_cool_down_until: Option<Timestamp>,
 }
 
 impl Stored for StoredPasskeyRegistration {
@@ -236,8 +236,8 @@ pub(crate) struct PasskeyAuthenticationRow {
     token_hash: Hex<[u8; 32]>,
     purpose: String,
     state: Hex<Vec<u8>>,
-    created_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    created_at: Timestamp,
+    expires_at: Timestamp,
 }
 
 impl Stored for StoredPasskeyAuthentication {
@@ -274,7 +274,7 @@ impl Stored for StoredPasskeyAuthentication {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct DpopProofRow {
     id: Hex<[u8; 32]>,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
 }
 
 impl Stored for UsedDpopProof {
@@ -327,7 +327,7 @@ mod tests {
         );
     }
 
-    fn at(rfc3339: &str) -> DateTime<Utc> {
+    fn at(rfc3339: &str) -> Timestamp {
         rfc3339.parse().expect("timestamp")
     }
 

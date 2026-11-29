@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 use std::ops::Deref;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use webauthn_rs::prelude::{
     CreationChallengeResponse, RegisterPublicKeyCredential, RequestChallengeResponse,
@@ -137,11 +137,7 @@ impl SessionExpiry {
         self.idle_timeout
     }
 
-    pub(crate) fn deadline(
-        self,
-        created_at: DateTime<Utc>,
-        last_used: DateTime<Utc>,
-    ) -> DateTime<Utc> {
+    pub(crate) fn deadline(self, created_at: Timestamp, last_used: Timestamp) -> Timestamp {
         let absolute = self.lifetime.ends(created_at);
         match self.idle_timeout {
             Some(idle) => absolute.min(idle.timeout.ends(last_used)),
@@ -149,10 +145,9 @@ impl SessionExpiry {
         }
     }
 
-    pub(crate) fn slide_due(self, last_used: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    pub(crate) fn slide_due(self, last_used: Timestamp, now: Timestamp) -> bool {
         self.idle_timeout.is_some_and(|idle| {
-            (now - last_used)
-                .to_std()
+            Duration::try_from(now.duration_since(last_used))
                 .is_ok_and(|since_used| since_used >= idle.slide_interval)
         })
     }
@@ -224,7 +219,7 @@ pub struct ResolvedSession {
 }
 
 impl ResolvedSession {
-    pub(crate) fn new(session: Session, now: DateTime<Utc>) -> Self {
+    pub(crate) fn new(session: Session, now: Timestamp) -> Self {
         let token_hash = session.token_hash;
         let summary = SessionSummary::from(session);
         Self {
@@ -434,12 +429,11 @@ mod tests {
     #[test]
     fn session_summary_preserves_fields_and_drops_token_hash() {
         use crate::token::TokenHash;
-        use chrono::{TimeZone, Utc};
 
-        let created_at = Utc.timestamp_opt(1_000, 0).single().expect("ts");
-        let last_used_at = Utc.timestamp_opt(1_200, 0).single().expect("ts");
-        let expires_at = Utc.timestamp_opt(2_000, 0).single().expect("ts");
-        let cool_down = Utc.timestamp_opt(1_500, 0).single().expect("ts");
+        let created_at = Timestamp::from_second(1_000).expect("ts");
+        let last_used_at = Timestamp::from_second(1_200).expect("ts");
+        let expires_at = Timestamp::from_second(2_000).expect("ts");
+        let cool_down = Timestamp::from_second(1_500).expect("ts");
         let session = Session {
             id: SessionId::new(),
             user_id: UserId::new(),
@@ -473,9 +467,7 @@ mod tests {
 
     #[test]
     fn issued_session_debug_redacts_token() {
-        use chrono::{TimeZone, Utc};
-
-        let now = Utc.timestamp_opt(1_000, 0).single().expect("ts");
+        let now = Timestamp::from_second(1_000).expect("ts");
         let session = Session {
             id: SessionId::new(),
             user_id: UserId::new(),

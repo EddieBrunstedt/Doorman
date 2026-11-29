@@ -1,9 +1,9 @@
-use chrono::Duration;
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
     AuthenticationPurpose, ExpiringStores, RegistrationPurpose, StoredPasskeyAuthentication,
     StoredPasskeyRegistration, TokenHash, UserId,
 };
+use jiff::SignedDuration;
 use uuid::Uuid;
 
 use crate::fixtures::{RACERS, REVOKE_ROUNDS, days, present};
@@ -17,7 +17,7 @@ pub(crate) async fn passkey_registration_round_trip(stores: &ExpiringStores) {
     let user_id = UserId::new();
 
     let state_blob = b"opaque-serialised-registration-state".to_vec();
-    let cool_down_until = now + Duration::hours(24);
+    let cool_down_until = now + SignedDuration::from_hours(24);
     for purpose in [
         RegistrationPurpose::Signup,
         RegistrationPurpose::Recovery,
@@ -35,7 +35,7 @@ pub(crate) async fn passkey_registration_round_trip(stores: &ExpiringStores) {
                 state: state_blob.clone(),
                 owner_email: owner_email.clone(),
                 created_at: now,
-                expires_at: now + Duration::minutes(5),
+                expires_at: now + SignedDuration::from_mins(5),
                 recovery_cool_down_until: Some(cool_down_until),
             })
             .await
@@ -51,7 +51,7 @@ pub(crate) async fn passkey_registration_round_trip(stores: &ExpiringStores) {
         assert_eq!(taken.purpose, purpose, "purpose round-trips verbatim");
         assert_eq!(taken.user_id, user_id);
         assert_eq!(taken.created_at, now);
-        assert_eq!(taken.expires_at, now + Duration::minutes(5));
+        assert_eq!(taken.expires_at, now + SignedDuration::from_mins(5));
         assert_eq!(taken.recovery_cool_down_until, Some(cool_down_until));
         assert_eq!(
             taken.owner_email, owner_email,
@@ -90,7 +90,7 @@ pub(crate) async fn passkey_registration_delete_for_user(stores: &ExpiringStores
                     state: b"opaque-state".to_vec(),
                     owner_email: None,
                     created_at: now,
-                    expires_at: now + Duration::minutes(5),
+                    expires_at: now + SignedDuration::from_mins(5),
                     recovery_cool_down_until: None,
                 })
                 .await
@@ -255,7 +255,7 @@ pub(crate) async fn passkey_authentication_single_use(stores: &ExpiringStores) {
                 purpose,
                 state: state_blob.clone(),
                 created_at: now,
-                expires_at: now + Duration::minutes(5),
+                expires_at: now + SignedDuration::from_mins(5),
             })
             .await
             .expect("put authentication");
@@ -269,7 +269,7 @@ pub(crate) async fn passkey_authentication_single_use(stores: &ExpiringStores) {
         assert_eq!(taken.token_hash, token_hash);
         assert_eq!(taken.purpose, purpose, "purpose round-trips verbatim");
         assert_eq!(taken.created_at, now);
-        assert_eq!(taken.expires_at, now + Duration::minutes(5));
+        assert_eq!(taken.expires_at, now + SignedDuration::from_mins(5));
         assert_eq!(
             taken.state, state_blob,
             "ceremony blob round-trips verbatim"

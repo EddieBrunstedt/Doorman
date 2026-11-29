@@ -323,7 +323,7 @@ impl TestApp {
 
     pub async fn set_user_status(&self, user_id: UserId, status: UserStatus) {
         self.users
-            .set_user_status(user_id, status, chrono::Utc::now())
+            .set_user_status(user_id, status, jiff::Timestamp::now())
             .await
             .expect("update user status");
     }

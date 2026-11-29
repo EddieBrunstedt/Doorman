@@ -19,8 +19,8 @@ all-features = true
 
 [dependencies]
 async-trait.workspace = true
-chrono.workspace = true
 doorman-core = { path = "../core", version = "0.1.0" }
+jiff.workspace = true
 mongodb = { version = "3", default-features = false, features = ["rustls-tls", "bson-3", "compat-3-3-0"] }
 uuid.workspace = true
 

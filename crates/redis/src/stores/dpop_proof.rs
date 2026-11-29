@@ -1,7 +1,7 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use doorman_core::error::StorageResult;
 use doorman_core::storage::{DpopProofStore, UsedDpopProof};
+use jiff::Timestamp;
 
 use crate::client::RedisClient;
 use crate::keys::{Family, Ownership};
@@ -18,7 +18,7 @@ impl Expiring for UsedDpopProof {
         doorman_core::encoding::hex(&self.id.0)
     }
 
-    fn deadline(&self) -> DateTime<Utc> {
+    fn deadline(&self) -> Timestamp {
         self.expires_at
     }
 }
@@ -41,7 +41,7 @@ impl DpopProofStore for RedisDpopProofStore {
         Ok(matches!(self.table.insert(&proof).await?, Insert::Done))
     }
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64> {
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {
         self.table.purge(now).await
     }
 }

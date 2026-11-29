@@ -24,10 +24,10 @@ all-features = true
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["json", "original-uri", "query", "tokio", "http1"] }
 base64.workspace = true
-chrono.workspace = true
 cookie = "0.18"
 doorman-core = { path = "../core", version = "0.1.0" }
 http = "1"
+jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

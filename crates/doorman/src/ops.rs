@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::core::error::StorageResult;
 use crate::core::purge::PurgeSummary;
@@ -23,7 +23,7 @@ pub async fn run_purge(stores: ExpiringStores) -> ExitCode {
 }
 
 struct Options {
-    now: DateTime<Utc>,
+    now: Timestamp,
     json: bool,
 }
 
@@ -45,7 +45,7 @@ fn exit_code(summary: &PurgeSummary) -> ExitCode {
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
-    let mut now: Option<DateTime<Utc>> = None;
+    let mut now: Option<Timestamp> = None;
     let mut json = false;
 
     let mut args = args.into_iter();
@@ -67,21 +67,19 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options, String>
     }
 
     Ok(Options {
-        now: now.unwrap_or_else(Utc::now),
+        now: now.unwrap_or_else(Timestamp::now),
         json,
     })
 }
 
-fn parse_now(value: &str) -> Result<DateTime<Utc>, String> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|dt| dt.with_timezone(&Utc))
-        .map_err(|error| {
-            format!("could not parse --now `{value}` as an RFC 3339 timestamp: {error}")
-        })
+fn parse_now(value: &str) -> Result<Timestamp, String> {
+    value.parse().map_err(|error| {
+        format!("could not parse --now `{value}` as an RFC 3339 timestamp: {error}")
+    })
 }
 
-fn render(now: DateTime<Utc>, json: bool, summary: &PurgeSummary) -> String {
-    let now = now.to_rfc3339();
+fn render(now: Timestamp, json: bool, summary: &PurgeSummary) -> String {
+    let now = now.to_string();
 
     if json {
         // A failed store is `null`; its error goes to stderr, so no error text needs escaping here.
@@ -131,15 +129,15 @@ mod tests {
         items.iter().map(|s| s.to_string()).collect()
     }
 
-    async fn seed_sessions(stores: &ExpiringStores, user_id: UserId, now: DateTime<Utc>) {
-        let mk_session = |tag: u8, expires_at: DateTime<Utc>| Session {
+    async fn seed_sessions(stores: &ExpiringStores, user_id: UserId, now: Timestamp) {
+        let mk_session = |tag: u8, expires_at: Timestamp| Session {
             id: SessionId::new(),
             user_id,
             credential_id: vec![tag; 16],
             token_hash: TokenHash([tag; 32]),
             transport: SessionTransport::Cookie,
-            created_at: now - chrono::Duration::hours(2),
-            last_used_at: now - chrono::Duration::hours(2),
+            created_at: now - jiff::SignedDuration::from_hours(2),
+            last_used_at: now - jiff::SignedDuration::from_hours(2),
             expires_at,
             ip: "192.0.2.1".parse().expect("client IP"),
             user_agent: None,
@@ -147,12 +145,12 @@ mod tests {
         };
         stores
             .sessions
-            .create_session(mk_session(1, now - chrono::Duration::hours(1)))
+            .create_session(mk_session(1, now - jiff::SignedDuration::from_hours(1)))
             .await
             .expect("expired session");
         stores
             .sessions
-            .create_session(mk_session(2, now + chrono::Duration::hours(1)))
+            .create_session(mk_session(2, now + jiff::SignedDuration::from_hours(1)))
             .await
             .expect("live session");
     }
@@ -164,9 +162,7 @@ mod tests {
         assert!(options.json);
         assert_eq!(
             options.now,
-            DateTime::parse_from_rfc3339("2020-01-01T00:00:00Z")
-                .unwrap()
-                .with_timezone(&Utc)
+            "2020-01-01T00:00:00Z".parse::<Timestamp>().unwrap()
         );
     }
 
@@ -179,7 +175,7 @@ mod tests {
 
     #[test]
     fn parse_args_defaults_now_and_json() {
-        let before = Utc::now();
+        let before = Timestamp::now();
         let options = parse_args(args(&[])).expect("no flags is valid");
         assert!(!options.json);
         assert!(options.now >= before);
@@ -202,11 +198,11 @@ mod tests {
 
     #[tokio::test]
     async fn execute_sweeps_the_storage_and_reports_counts() {
-        let now = DateTime::<Utc>::from_timestamp(1_000_000, 0).expect("timestamp");
+        let now = Timestamp::from_second(1_000_000).expect("timestamp");
         let stores = InMemoryStorage::new().expiring();
         seed_sessions(&stores, UserId::new(), now).await;
 
-        let (options, summary) = execute(stores, args(&["--now", &now.to_rfc3339(), "--json"]))
+        let (options, summary) = execute(stores, args(&["--now", &now.to_string(), "--json"]))
             .await
             .expect("execute ok");
 
@@ -231,8 +227,8 @@ mod tests {
         }
     }
 
-    fn at() -> DateTime<Utc> {
-        DateTime::<Utc>::from_timestamp(1_000_000, 0).expect("timestamp")
+    fn at() -> Timestamp {
+        Timestamp::from_second(1_000_000).expect("timestamp")
     }
 
     #[test]
@@ -257,7 +253,7 @@ mod tests {
             line,
             format!(
                 "{{\"now\":\"{}\",\"sessions\":2,\"email_links\":null,\"passkey_challenges\":0,\"dpop_proofs\":0,\"total\":2}}\n",
-                at().to_rfc3339()
+                at()
             )
         );
     }

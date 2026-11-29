@@ -379,7 +379,7 @@ async fn an_email_change_request_answers_as_fast_for_a_free_address_as_for_a_tak
 async fn request_email_change_refused_during_recovery_cool_down() {
     let h = Harness::fresh();
     let user = provision_user(&h, "owner@example.com").await;
-    let cool_down_until = h.clock.now() + chrono::Duration::hours(24);
+    let cool_down_until = h.clock.now() + jiff::SignedDuration::from_hours(24);
     let in_cool_down = session_in_cool_down_for(&h, &user, cool_down_until).await;
     let mail_before = h.email.sent().len();
 
@@ -407,7 +407,7 @@ async fn request_email_change_refused_during_recovery_cool_down() {
 async fn delete_user_refused_during_recovery_cool_down() {
     let h = Harness::fresh();
     let user = provision_user(&h, "doomed@example.com").await;
-    let cool_down_until = h.clock.now() + chrono::Duration::hours(24);
+    let cool_down_until = h.clock.now() + jiff::SignedDuration::from_hours(24);
     let in_cool_down = session_in_cool_down_for(&h, &user, cool_down_until).await;
 
     let err = h
@@ -440,7 +440,7 @@ async fn delete_user_refused_during_recovery_cool_down() {
 async fn request_email_change_allowed_once_recovery_cool_down_lapses() {
     let h = Harness::fresh();
     let user = provision_user(&h, "owner@example.com").await;
-    let cool_down_until = h.clock.now() + chrono::Duration::hours(24);
+    let cool_down_until = h.clock.now() + jiff::SignedDuration::from_hours(24);
     let in_cool_down = session_in_cool_down_for(&h, &user, cool_down_until).await;
 
     let err = h
@@ -457,7 +457,7 @@ async fn request_email_change_allowed_once_recovery_cool_down_lapses() {
         .expect_err("blocked during the cool-down");
     assert!(matches!(err, Error::RecoveryCoolDownActive));
 
-    h.clock.advance(chrono::Duration::hours(25));
+    h.clock.advance(jiff::SignedDuration::from_hours(25));
     let mail_before = h.email.sent().len();
     h.session_manager
         .perform(
@@ -485,7 +485,7 @@ async fn request_email_change_allowed_once_recovery_cool_down_lapses() {
 async fn delete_user_allowed_once_recovery_cool_down_lapses() {
     let h = Harness::fresh();
     let user = provision_user(&h, "doomed@example.com").await;
-    let cool_down_until = h.clock.now() + chrono::Duration::hours(24);
+    let cool_down_until = h.clock.now() + jiff::SignedDuration::from_hours(24);
     let in_cool_down = session_in_cool_down_for(&h, &user, cool_down_until).await;
 
     let err = h
@@ -500,7 +500,7 @@ async fn delete_user_allowed_once_recovery_cool_down_lapses() {
         .expect_err("blocked during the cool-down");
     assert!(matches!(err, Error::RecoveryCoolDownActive));
 
-    h.clock.advance(chrono::Duration::hours(25));
+    h.clock.advance(jiff::SignedDuration::from_hours(25));
     h.session_manager
         .perform(
             &in_cool_down,
@@ -814,7 +814,7 @@ async fn ending_a_session_cancels_the_email_change_it_asked_for() {
             }
             SessionEnd::Expired => {
                 // Past the 5-minute session lifetime, still inside the 15-minute link lifetime.
-                h.clock.advance(chrono::Duration::minutes(6));
+                h.clock.advance(jiff::SignedDuration::from_mins(6));
             }
         }
 

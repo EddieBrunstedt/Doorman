@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::audit::{Actor, AuditDispatch, AuditEventKind};
 use crate::clock::Clock;
@@ -78,7 +78,7 @@ impl UserRecords {
         }
     }
 
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         self.clock.now()
     }
 

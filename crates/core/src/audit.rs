@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::client_ip::ClientIp;
@@ -15,7 +15,7 @@ use crate::storage::{SessionId, SessionTransport, UserId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditEvent {
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     pub actor: Actor,
     pub kind: AuditEventKind,
 }

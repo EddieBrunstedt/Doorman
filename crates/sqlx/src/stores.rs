@@ -5,6 +5,8 @@ macro_rules! sqlx_stores {
         row: $row:ty,
         placeholders: $ph:path,
         timestamp: $ts:path,
+        read_ts: $read_ts:path,
+        read_opt_ts: $read_opt_ts:path,
         take: $take:tt,
         replace_link: $replace_link:tt $(,)?
     ) => {
@@ -62,11 +64,11 @@ macro_rules! sqlx_stores {
                 ::sqlx::query(::sqlx::AssertSqlSafe(sql))
                     .bind($crate::common::uuid_to_bytes(user.id.0))
                     .bind(&user.email)
-                    .bind($ts(user.signed_up_at))
+                    .bind($ts(user.signed_up_at)?)
                     .bind($crate::stores::__reexport::user_status_to_str(&user.status))
-                    .bind($ts(user.status.disabled_at()))
-                    .bind($ts(user.created_at))
-                    .bind($ts(user.updated_at))
+                    .bind($ts(user.status.disabled_at())?)
+                    .bind($ts(user.created_at)?)
+                    .bind($ts(user.updated_at)?)
                     .execute(&self.pool)
                     .await
                     .map_err($crate::common::storage_err)?;
@@ -113,15 +115,15 @@ macro_rules! sqlx_stores {
                 &self,
                 id: $crate::stores::__reexport::UserId,
                 status: $crate::stores::__reexport::UserStatus,
-                at: $crate::stores::__reexport::DateTime<$crate::stores::__reexport::Utc>,
+                at: $crate::stores::__reexport::Timestamp,
             ) -> $crate::stores::__reexport::StorageResult<()> {
                 let sql = $ph(
                     "UPDATE users SET status = ?, disabled_at = ?, updated_at = ? WHERE id = ?",
                 );
                 let result = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
                     .bind($crate::stores::__reexport::user_status_to_str(&status))
-                    .bind($ts(status.disabled_at()))
-                    .bind($ts(at))
+                    .bind($ts(status.disabled_at())?)
+                    .bind($ts(at)?)
                     .bind($crate::common::uuid_to_bytes(id.0))
                     .execute(&self.pool)
                     .await
@@ -136,12 +138,12 @@ macro_rules! sqlx_stores {
                 &self,
                 id: $crate::stores::__reexport::UserId,
                 email: &str,
-                at: $crate::stores::__reexport::DateTime<$crate::stores::__reexport::Utc>,
+                at: $crate::stores::__reexport::Timestamp,
             ) -> $crate::stores::__reexport::StorageResult<()> {
                 let sql = $ph("UPDATE users SET email = ?, updated_at = ? WHERE id = ?");
                 let result = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
                     .bind(email)
-                    .bind($ts(at))
+                    .bind($ts(at)?)
                     .bind($crate::common::uuid_to_bytes(id.0))
                     .execute(&self.pool)
                     .await
@@ -155,12 +157,12 @@ macro_rules! sqlx_stores {
             async fn mark_signed_up(
                 &self,
                 id: $crate::stores::__reexport::UserId,
-                at: $crate::stores::__reexport::DateTime<$crate::stores::__reexport::Utc>,
+                at: $crate::stores::__reexport::Timestamp,
             ) -> $crate::stores::__reexport::StorageResult<()> {
                 let sql = $ph("UPDATE users SET signed_up_at = ?, updated_at = ? WHERE id = ?");
                 let result = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
-                    .bind($ts(at))
-                    .bind($ts(at))
+                    .bind($ts(at)?)
+                    .bind($ts(at)?)
                     .bind($crate::common::uuid_to_bytes(id.0))
                     .execute(&self.pool)
                     .await
@@ -191,21 +193,17 @@ macro_rules! sqlx_stores {
             use ::sqlx::Row as _;
             let id_bytes: Vec<u8> = row.try_get("id").map_err($crate::common::storage_err)?;
             let status_str: String = row.try_get("status").map_err($crate::common::storage_err)?;
-            let disabled_at: ::core::option::Option<
-                $crate::stores::__reexport::DateTime<$crate::stores::__reexport::Utc>,
-            > = row.try_get("disabled_at").map_err($crate::common::storage_err)?;
+            let disabled_at = $read_opt_ts(&row, "disabled_at")?;
             Ok($crate::stores::__reexport::User {
                 id: $crate::stores::__reexport::UserId($crate::common::uuid_from_row(id_bytes)?),
                 email: row.try_get("email").map_err($crate::common::storage_err)?,
-                signed_up_at: row
-                    .try_get("signed_up_at")
-                    .map_err($crate::common::storage_err)?,
+                signed_up_at: $read_opt_ts(&row, "signed_up_at")?,
                 status: $crate::stores::__reexport::user_status_from_parts(
                     &status_str,
                     disabled_at,
                 )?,
-                created_at: row.try_get("created_at").map_err($crate::common::storage_err)?,
-                updated_at: row.try_get("updated_at").map_err($crate::common::storage_err)?,
+                created_at: $read_ts(&row, "created_at")?,
+                updated_at: $read_ts(&row, "updated_at")?,
             })
         }
 
@@ -230,12 +228,12 @@ macro_rules! sqlx_stores {
                     .bind($crate::common::token_hash_bytes(&session.token_hash))
                     .bind($crate::common::session_transport_to_str(&session.transport))
                     .bind(session.transport.dpop_jkt().map(|jkt| jkt.0.to_vec()))
-                    .bind($ts(session.created_at))
-                    .bind($ts(session.last_used_at))
-                    .bind($ts(session.expires_at))
+                    .bind($ts(session.created_at)?)
+                    .bind($ts(session.last_used_at)?)
+                    .bind($ts(session.expires_at)?)
                     .bind(session.ip.to_string())
                     .bind(&session.user_agent)
-                    .bind($ts(session.recovery_cool_down_until))
+                    .bind($ts(session.recovery_cool_down_until)?)
                     .execute(&self.pool)
                     .await
                     .map_err($crate::common::storage_err)?;
@@ -245,15 +243,15 @@ macro_rules! sqlx_stores {
             async fn touch_session(
                 &self,
                 id: $crate::stores::__reexport::SessionId,
-                last_used_at: $crate::stores::__reexport::DateTime<$crate::stores::__reexport::Utc>,
-                expires_at: $crate::stores::__reexport::DateTime<$crate::stores::__reexport::Utc>,
+                last_used_at: $crate::stores::__reexport::Timestamp,
+                expires_at: $crate::stores::__reexport::Timestamp,
             ) -> $crate::stores::__reexport::StorageResult<()> {
                 let sql = $ph(
                     "UPDATE sessions SET last_used_at = ?, expires_at = ? WHERE id = ?",
                 );
                 ::sqlx::query(::sqlx::AssertSqlSafe(sql))
-                    .bind($ts(last_used_at))
-                    .bind($ts(expires_at))
+                    .bind($ts(last_used_at)?)
+                    .bind($ts(expires_at)?)
                     .bind($crate::common::uuid_to_bytes(id.0))
                     .execute(&self.pool)
                     .await
@@ -372,11 +370,11 @@ macro_rules! sqlx_stores {
 
             async fn purge_expired(
                 &self,
-                now: $crate::stores::__reexport::DateTime<$crate::stores::__reexport::Utc>,
+                now: $crate::stores::__reexport::Timestamp,
             ) -> $crate::stores::__reexport::StorageResult<u64> {
                 let sql = $ph("DELETE FROM sessions WHERE expires_at <= ?");
                 let result = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
-                    .bind($ts(now))
+                    .bind($ts(now)?)
                     .execute(&self.pool)
                     .await
                     .map_err($crate::common::storage_err)?;
@@ -411,14 +409,12 @@ macro_rules! sqlx_stores {
                     &transport,
                     dpop_jkt.as_deref(),
                 )?,
-                created_at: row.try_get("created_at").map_err($crate::common::storage_err)?,
-                last_used_at: row.try_get("last_used_at").map_err($crate::common::storage_err)?,
-                expires_at: row.try_get("expires_at").map_err($crate::common::storage_err)?,
+                created_at: $read_ts(&row, "created_at")?,
+                last_used_at: $read_ts(&row, "last_used_at")?,
+                expires_at: $read_ts(&row, "expires_at")?,
                 ip: $crate::common::client_ip_from_str(&ip)?,
                 user_agent: row.try_get("user_agent").map_err($crate::common::storage_err)?,
-                recovery_cool_down_until: row
-                    .try_get("recovery_cool_down_until")
-                    .map_err($crate::common::storage_err)?,
+                recovery_cool_down_until: $read_opt_ts(&row, "recovery_cool_down_until")?,
             })
         }
 
@@ -437,7 +433,7 @@ macro_rules! sqlx_stores {
                 let sql = $ph("INSERT INTO dpop_proofs (id, expires_at) VALUES (?, ?)");
                 let inserted = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
                     .bind(proof.id.0.to_vec())
-                    .bind($ts(proof.expires_at))
+                    .bind($ts(proof.expires_at)?)
                     .execute(&self.pool)
                     .await
                     .map_err($crate::common::storage_err);
@@ -455,11 +451,11 @@ macro_rules! sqlx_stores {
 
             async fn purge_expired(
                 &self,
-                now: $crate::stores::__reexport::DateTime<$crate::stores::__reexport::Utc>,
+                now: $crate::stores::__reexport::Timestamp,
             ) -> $crate::stores::__reexport::StorageResult<u64> {
                 let sql = $ph("DELETE FROM dpop_proofs WHERE expires_at <= ?");
                 let result = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
-                    .bind($ts(now))
+                    .bind($ts(now)?)
                     .execute(&self.pool)
                     .await
                     .map_err($crate::common::storage_err)?;
@@ -519,11 +515,11 @@ macro_rules! sqlx_stores {
 
             async fn purge_expired(
                 &self,
-                now: $crate::stores::__reexport::DateTime<$crate::stores::__reexport::Utc>,
+                now: $crate::stores::__reexport::Timestamp,
             ) -> $crate::stores::__reexport::StorageResult<u64> {
                 let sql = $ph("DELETE FROM email_links WHERE expires_at <= ?");
                 let result = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
-                    .bind($ts(now))
+                    .bind($ts(now)?)
                     .execute(&self.pool)
                     .await
                     .map_err($crate::common::storage_err)?;
@@ -555,8 +551,8 @@ macro_rules! sqlx_stores {
                 owner_email: row.try_get("owner_email").map_err($crate::common::storage_err)?,
                 new_email: row.try_get("new_email").map_err($crate::common::storage_err)?,
                 session_id,
-                created_at: row.try_get("created_at").map_err($crate::common::storage_err)?,
-                expires_at: row.try_get("expires_at").map_err($crate::common::storage_err)?,
+                created_at: $read_ts(&row, "created_at")?,
+                expires_at: $read_ts(&row, "expires_at")?,
             })
         }
 
@@ -581,13 +577,13 @@ macro_rules! sqlx_stores {
                     .bind($crate::common::uuid_to_bytes(passkey.user_id.0))
                     .bind(&passkey.passkey)
                     .bind(&passkey.name)
-                    .bind($ts(passkey.created_at))
-                    .bind($ts(passkey.last_used_at))
+                    .bind($ts(passkey.created_at)?)
+                    .bind($ts(passkey.last_used_at)?)
                     .bind($crate::common::aaguid_to_str(passkey.aaguid))
                     .bind($crate::common::transports_to_str(&passkey.transports))
                     .bind(passkey.backup_eligible)
                     .bind(passkey.backup_state)
-                    .bind($ts(passkey.recovery_cool_down_until))
+                    .bind($ts(passkey.recovery_cool_down_until)?)
                     .execute(&self.pool)
                     .await
                     .map_err($crate::common::storage_err)?;
@@ -608,7 +604,7 @@ macro_rules! sqlx_stores {
                     .bind(used.passkey)
                     .bind(used.backup_eligible)
                     .bind(used.backup_state)
-                    .bind($ts(used.used_at))
+                    .bind($ts(used.used_at)?)
                     .bind(credential_id)
                     .execute(&self.pool)
                     .await
@@ -723,17 +719,15 @@ macro_rules! sqlx_stores {
                 ),
                 passkey,
                 name: row.try_get("name").map_err($crate::common::storage_err)?,
-                created_at: row.try_get("created_at").map_err($crate::common::storage_err)?,
-                last_used_at: row.try_get("last_used_at").map_err($crate::common::storage_err)?,
+                created_at: $read_ts(&row, "created_at")?,
+                last_used_at: $read_opt_ts(&row, "last_used_at")?,
                 aaguid: $crate::common::aaguid_from_str(aaguid)?,
                 transports: $crate::common::transports_from_str(&transports),
                 backup_eligible: row
                     .try_get("backup_eligible")
                     .map_err($crate::common::storage_err)?,
                 backup_state: row.try_get("backup_state").map_err($crate::common::storage_err)?,
-                recovery_cool_down_until: row
-                    .try_get("recovery_cool_down_until")
-                    .map_err($crate::common::storage_err)?,
+                recovery_cool_down_until: $read_opt_ts(&row, "recovery_cool_down_until")?,
             })
         }
 
@@ -757,9 +751,9 @@ macro_rules! sqlx_stores {
                     .bind($crate::common::uuid_to_bytes(value.user_id.0))
                     .bind(&value.state)
                     .bind(&value.owner_email)
-                    .bind($ts(value.created_at))
-                    .bind($ts(value.expires_at))
-                    .bind($ts(value.recovery_cool_down_until))
+                    .bind($ts(value.created_at)?)
+                    .bind($ts(value.expires_at)?)
+                    .bind($ts(value.recovery_cool_down_until)?)
                     .execute(&self.pool)
                     .await
                     .map_err($crate::common::storage_err)?;
@@ -827,8 +821,8 @@ macro_rules! sqlx_stores {
                     .bind($crate::common::token_hash_bytes(&value.token_hash))
                     .bind($crate::common::authentication_purpose_to_str(value.purpose))
                     .bind(&value.state)
-                    .bind($ts(value.created_at))
-                    .bind($ts(value.expires_at))
+                    .bind($ts(value.created_at)?)
+                    .bind($ts(value.expires_at)?)
                     .execute(&self.pool)
                     .await
                     .map_err($crate::common::storage_err)?;
@@ -855,18 +849,18 @@ macro_rules! sqlx_stores {
 
             async fn purge_expired(
                 &self,
-                now: $crate::stores::__reexport::DateTime<$crate::stores::__reexport::Utc>,
+                now: $crate::stores::__reexport::Timestamp,
             ) -> $crate::stores::__reexport::StorageResult<u64> {
                 let mut tx = self.pool.begin().await.map_err($crate::common::storage_err)?;
                 let reg_sql = $ph("DELETE FROM passkey_registrations WHERE expires_at <= ?");
                 let reg = ::sqlx::query(::sqlx::AssertSqlSafe(reg_sql))
-                    .bind($ts(now))
+                    .bind($ts(now)?)
                     .execute(&mut *tx)
                     .await
                     .map_err($crate::common::storage_err)?;
                 let auth_sql = $ph("DELETE FROM passkey_authentications WHERE expires_at <= ?");
                 let auth = ::sqlx::query(::sqlx::AssertSqlSafe(auth_sql))
-                    .bind($ts(now))
+                    .bind($ts(now)?)
                     .execute(&mut *tx)
                     .await
                     .map_err($crate::common::storage_err)?;
@@ -893,11 +887,9 @@ macro_rules! sqlx_stores {
                 ),
                 state,
                 owner_email: row.try_get("owner_email").map_err($crate::common::storage_err)?,
-                created_at: row.try_get("created_at").map_err($crate::common::storage_err)?,
-                expires_at: row.try_get("expires_at").map_err($crate::common::storage_err)?,
-                recovery_cool_down_until: row
-                    .try_get("recovery_cool_down_until")
-                    .map_err($crate::common::storage_err)?,
+                created_at: $read_ts(&row, "created_at")?,
+                expires_at: $read_ts(&row, "expires_at")?,
+                recovery_cool_down_until: $read_opt_ts(&row, "recovery_cool_down_until")?,
             })
         }
 
@@ -914,8 +906,8 @@ macro_rules! sqlx_stores {
                 token_hash: $crate::common::token_hash_from_bytes(&hash_bytes)?,
                 purpose: $crate::common::authentication_purpose_from_str(&purpose)?,
                 state,
-                created_at: row.try_get("created_at").map_err($crate::common::storage_err)?,
-                expires_at: row.try_get("expires_at").map_err($crate::common::storage_err)?,
+                created_at: $read_ts(&row, "created_at")?,
+                expires_at: $read_ts(&row, "expires_at")?,
             })
         }
     };
@@ -1011,8 +1003,8 @@ macro_rules! sqlx_replace_link {
             .bind(&link.owner_email)
             .bind(&link.new_email)
             .bind(&session_id)
-            .bind($ts(link.created_at))
-            .bind($ts(link.expires_at))
+            .bind($ts(link.created_at)?)
+            .bind($ts(link.expires_at)?)
             .execute(&$pool)
             .await
             .map_err($crate::common::storage_err)?;
@@ -1051,8 +1043,8 @@ macro_rules! sqlx_replace_link {
                 .bind(&link.owner_email)
                 .bind(&link.new_email)
                 .bind(&session_id)
-                .bind($ts(link.created_at))
-                .bind($ts(link.expires_at))
+                .bind($ts(link.created_at)?)
+                .bind($ts(link.expires_at)?)
                 .bind(&user_id)
                 .bind(purpose)
                 .execute(&$pool)
@@ -1070,8 +1062,8 @@ macro_rules! sqlx_replace_link {
                 .bind(&link.owner_email)
                 .bind(&link.new_email)
                 .bind(&session_id)
-                .bind($ts(link.created_at))
-                .bind($ts(link.expires_at))
+                .bind($ts(link.created_at)?)
+                .bind($ts(link.expires_at)?)
                 .execute(&$pool)
                 .await;
             match inserted {
@@ -1094,7 +1086,6 @@ macro_rules! sqlx_replace_link {
 pub(crate) use sqlx_replace_link;
 
 pub(crate) mod __reexport {
-    pub use chrono::{DateTime, Utc};
     pub use doorman_core::encoding::{user_status_from_parts, user_status_to_str};
     pub use doorman_core::error::{StorageError, StorageErrorKind, StorageResult};
     pub use doorman_core::storage::{
@@ -1103,4 +1094,5 @@ pub(crate) mod __reexport {
         StoredPasskey, StoredPasskeyAuthentication, StoredPasskeyRegistration, TokenHash,
         UsedDpopProof, User, UserId, UserStatus, UserStore,
     };
+    pub use jiff::Timestamp;
 }

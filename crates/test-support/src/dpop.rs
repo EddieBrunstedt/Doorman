@@ -1,8 +1,8 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, Utc};
 use doorman_core::dpop::DpopProof;
 use doorman_core::storage::JwkThumbprint;
+use jiff::Timestamp;
 use openssl::bn::{BigNum, BigNumContext};
 use openssl::ec::{EcGroup, EcKey};
 use openssl::ecdsa::EcdsaSig;
@@ -47,7 +47,7 @@ impl DpopClient {
         method: &str,
         path: &str,
         token: Option<&str>,
-        issued_at: DateTime<Utc>,
+        issued_at: Timestamp,
     ) -> String {
         let mut jti = [0u8; 16];
         openssl::rand::rand_bytes(&mut jti).expect("jti");
@@ -55,7 +55,7 @@ impl DpopClient {
             "jti": URL_SAFE_NO_PAD.encode(jti),
             "htm": method,
             "htu": format!("{}{path}", self.origin),
-            "iat": issued_at.timestamp(),
+            "iat": issued_at.as_second(),
         });
         if let Some(token) = token {
             claims["ath"] = json!(URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes())));
@@ -68,7 +68,7 @@ impl DpopClient {
         method: &str,
         path: &str,
         token: Option<&str>,
-        issued_at: DateTime<Utc>,
+        issued_at: Timestamp,
     ) -> DpopProof {
         DpopProof::new(self.proof(method, path, token, issued_at), method, path)
     }

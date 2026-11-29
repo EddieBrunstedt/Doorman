@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum LifetimeError {
@@ -14,7 +14,7 @@ pub enum LifetimeError {
 pub struct Lifetime(Duration);
 
 impl Lifetime {
-    // Far enough inside chrono's range that a deadline can always be computed from any real
+    // Far enough inside jiff's range that a deadline can always be computed from any real
     // clock reading.
     pub const MAX: Self = Self(Duration::from_secs(60 * 60 * 24 * 365 * 10));
 
@@ -42,11 +42,8 @@ impl Lifetime {
         self.0
     }
 
-    pub(crate) fn ends(self, start: DateTime<Utc>) -> DateTime<Utc> {
-        chrono::Duration::from_std(self.0)
-            .ok()
-            .and_then(|lifetime| start.checked_add_signed(lifetime))
-            .unwrap_or(DateTime::<Utc>::MAX_UTC)
+    pub(crate) fn ends(self, start: Timestamp) -> Timestamp {
+        start.checked_add(self.0).unwrap_or(Timestamp::MAX)
     }
 }
 
@@ -55,17 +52,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_longest_lifetime_ends_inside_chronos_range() {
-        let now = Utc::now();
-        assert!(Lifetime::MAX.ends(now) < DateTime::<Utc>::MAX_UTC);
+    fn the_longest_lifetime_ends_inside_jiffs_range() {
+        let now = Timestamp::now();
+        assert!(Lifetime::MAX.ends(now) < Timestamp::MAX);
     }
 
     #[test]
     fn a_lifetime_saturates_at_the_end_of_time() {
         let lifetime = Lifetime::from_secs(60 * 60);
-        assert_eq!(
-            lifetime.ends(DateTime::<Utc>::MAX_UTC),
-            DateTime::<Utc>::MAX_UTC
-        );
+        assert_eq!(lifetime.ends(Timestamp::MAX), Timestamp::MAX);
     }
 }

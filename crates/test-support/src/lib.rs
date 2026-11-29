@@ -4,7 +4,7 @@ mod dpop;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use doorman_core::audit::{AuditEvent, AuditSink};
 use doorman_core::clock::Clock;
@@ -60,28 +60,28 @@ pub fn token_from_email(body: &str, template: &str) -> String {
 
 #[derive(Debug)]
 pub struct MockClock {
-    inner: Mutex<DateTime<Utc>>,
+    inner: Mutex<Timestamp>,
 }
 
 impl MockClock {
-    pub fn new(time: DateTime<Utc>) -> Self {
+    pub fn new(time: Timestamp) -> Self {
         Self {
             inner: Mutex::new(time),
         }
     }
 
-    pub fn set(&self, time: DateTime<Utc>) {
+    pub fn set(&self, time: Timestamp) {
         *self.inner.lock().expect("mock clock poisoned") = time;
     }
 
-    pub fn advance(&self, by: Duration) {
+    pub fn advance(&self, by: SignedDuration) {
         let mut guard = self.inner.lock().expect("mock clock poisoned");
         *guard += by;
     }
 }
 
 impl Clock for MockClock {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         *self.inner.lock().expect("mock clock poisoned")
     }
 }

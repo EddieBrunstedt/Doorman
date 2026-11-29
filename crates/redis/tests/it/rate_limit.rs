@@ -4,14 +4,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::common::{Backend, ContainerGuard};
-use chrono::{Duration as ChronoDuration, Utc};
 use doorman_core::rate_limit::{RateLimitDecision, RateLimitKey, RateLimitPolicy, RateLimiter};
 use doorman_test_support::MockClock;
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 async fn limiter(backend: Backend) -> (ContainerGuard, Arc<dyn RateLimiter>, Arc<MockClock>) {
     let (guard, server) = common::start(backend).await;
-    let clock = Arc::new(MockClock::new(Utc::now()));
+    let clock = Arc::new(MockClock::new(Timestamp::now()));
     let limiter = server
         .confined_storage(&common::namespace())
         .await
@@ -63,7 +63,7 @@ async fn charges_up_to_budget_then_rejects(limiter: &Arc<dyn RateLimiter>, clock
         "the fourth attempt is rejected for a full window",
     );
 
-    clock.advance(ChronoDuration::seconds(30));
+    clock.advance(SignedDuration::from_secs(30));
     assert_eq!(
         charge(limiter, &key, policy).await,
         RateLimitDecision::Limited {
@@ -93,7 +93,7 @@ async fn window_rollover_refills_budget(limiter: &Arc<dyn RateLimiter>, clock: &
         "third attempt exhausts the budget of 2",
     );
 
-    clock.advance(ChronoDuration::seconds(61));
+    clock.advance(SignedDuration::from_secs(61));
     assert_eq!(
         charge(limiter, &key, policy).await,
         RateLimitDecision::Allowed,

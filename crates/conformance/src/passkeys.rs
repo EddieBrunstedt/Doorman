@@ -1,6 +1,6 @@
-use chrono::Duration;
 use doorman_core::error::StorageErrorKind;
 use doorman_core::storage::{PasskeyUse, RecordStores, StoredPasskey, UserId};
+use jiff::SignedDuration;
 
 use crate::fixtures::{assert_refused, days, passkey, present};
 
@@ -10,7 +10,7 @@ pub(crate) async fn passkeys_cool_down_round_trip(stores: &RecordStores) {
 
     let credential_id = b"conformance-passkey-id".to_vec();
     let passkey_blob = b"opaque-serialised-passkey-blob".to_vec();
-    let cool_down_until = now + Duration::hours(24);
+    let cool_down_until = now + SignedDuration::from_hours(24);
     let aaguid = uuid::Uuid::from_u128(0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10);
     let passkey = StoredPasskey {
         credential_id: credential_id.clone(),
@@ -47,7 +47,7 @@ pub(crate) async fn passkeys_cool_down_round_trip(stores: &RecordStores) {
     assert_eq!(by_id.recovery_cool_down_until, Some(cool_down_until));
 
     let updated_blob = b"opaque-serialised-passkey-blob-v2".to_vec();
-    let used_at = now + Duration::minutes(5);
+    let used_at = now + SignedDuration::from_mins(5);
     passkeys
         .record_passkey_use(
             &credential_id,

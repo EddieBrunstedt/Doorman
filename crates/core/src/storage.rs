@@ -2,7 +2,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -83,7 +83,7 @@ pub enum UserStatus {
     #[default]
     Active,
     Disabled {
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
 }
 
@@ -92,7 +92,7 @@ impl UserStatus {
         matches!(self, UserStatus::Active)
     }
 
-    pub fn disabled_at(&self) -> Option<DateTime<Utc>> {
+    pub fn disabled_at(&self) -> Option<Timestamp> {
         match self {
             UserStatus::Disabled { at } => Some(*at),
             UserStatus::Active => None,
@@ -104,10 +104,10 @@ impl UserStatus {
 pub struct User {
     pub id: UserId,
     pub email: Option<String>,
-    pub signed_up_at: Option<DateTime<Utc>>,
+    pub signed_up_at: Option<Timestamp>,
     pub status: UserStatus,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 impl User {
@@ -139,12 +139,12 @@ pub struct Session {
     pub credential_id: Vec<u8>,
     pub token_hash: TokenHash,
     pub transport: SessionTransport,
-    pub created_at: DateTime<Utc>,
-    pub last_used_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub last_used_at: Timestamp,
+    pub expires_at: Timestamp,
     pub ip: ClientIp,
     pub user_agent: Option<String>,
-    pub recovery_cool_down_until: Option<DateTime<Utc>>,
+    pub recovery_cool_down_until: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,12 +153,12 @@ pub struct SessionSummary {
     pub user_id: UserId,
     pub credential_id: Vec<u8>,
     pub transport: SessionTransport,
-    pub created_at: DateTime<Utc>,
-    pub last_used_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub last_used_at: Timestamp,
+    pub expires_at: Timestamp,
     pub ip: ClientIp,
     pub user_agent: Option<String>,
-    pub recovery_cool_down_until: Option<DateTime<Utc>>,
+    pub recovery_cool_down_until: Option<Timestamp>,
 }
 
 #[async_trait]
@@ -173,13 +173,12 @@ pub trait UserStore: Send + Sync {
         &self,
         id: UserId,
         status: UserStatus,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> StorageResult<()>;
 
-    async fn set_user_email(&self, id: UserId, email: &str, at: DateTime<Utc>)
-    -> StorageResult<()>;
+    async fn set_user_email(&self, id: UserId, email: &str, at: Timestamp) -> StorageResult<()>;
 
-    async fn mark_signed_up(&self, id: UserId, at: DateTime<Utc>) -> StorageResult<()>;
+    async fn mark_signed_up(&self, id: UserId, at: Timestamp) -> StorageResult<()>;
 
     async fn delete_user(&self, id: UserId) -> StorageResult<()>;
 }
@@ -191,8 +190,8 @@ pub trait SessionStore: Send + Sync {
     async fn touch_session(
         &self,
         id: SessionId,
-        last_used_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        last_used_at: Timestamp,
+        expires_at: Timestamp,
     ) -> StorageResult<()>;
 
     async fn find_session_by_token_hash(&self, hash: &TokenHash) -> StorageResult<Option<Session>>;
@@ -215,7 +214,7 @@ pub trait SessionStore: Send + Sync {
         credential_id: &[u8],
     ) -> StorageResult<u64>;
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64>;
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,13 +223,13 @@ pub struct StoredPasskey {
     pub user_id: UserId,
     pub passkey: Vec<u8>,
     pub name: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub last_used_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub last_used_at: Option<Timestamp>,
     pub aaguid: Option<Uuid>,
     pub transports: Vec<String>,
     pub backup_eligible: bool,
     pub backup_state: bool,
-    pub recovery_cool_down_until: Option<DateTime<Utc>>,
+    pub recovery_cool_down_until: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,13 +237,13 @@ pub struct PasskeySummary {
     pub credential_id: Vec<u8>,
     pub user_id: UserId,
     pub name: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub last_used_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub last_used_at: Option<Timestamp>,
     pub aaguid: Option<Uuid>,
     pub transports: Vec<String>,
     pub backup_eligible: bool,
     pub backup_state: bool,
-    pub recovery_cool_down_until: Option<DateTime<Utc>>,
+    pub recovery_cool_down_until: Option<Timestamp>,
 }
 
 impl From<StoredPasskey> for PasskeySummary {
@@ -295,9 +294,9 @@ pub struct StoredPasskeyRegistration {
     pub user_id: UserId,
     pub state: Vec<u8>,
     pub owner_email: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
-    pub recovery_cool_down_until: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
+    pub recovery_cool_down_until: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -311,8 +310,8 @@ pub struct StoredPasskeyAuthentication {
     pub token_hash: TokenHash,
     pub purpose: AuthenticationPurpose,
     pub state: Vec<u8>,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -320,7 +319,7 @@ pub struct PasskeyUse {
     pub passkey: Vec<u8>,
     pub backup_eligible: bool,
     pub backup_state: bool,
-    pub used_at: DateTime<Utc>,
+    pub used_at: Timestamp,
 }
 
 #[async_trait]
@@ -368,7 +367,7 @@ pub trait PasskeyChallengeStore: Send + Sync {
         hash: &TokenHash,
     ) -> StorageResult<Option<StoredPasskeyAuthentication>>;
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64>;
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -386,8 +385,8 @@ pub struct EmailLink {
     pub owner_email: Option<String>,
     pub new_email: Option<String>,
     pub session_id: Option<SessionId>,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 #[async_trait]
@@ -398,7 +397,7 @@ pub trait EmailLinkStore: Send + Sync {
 
     async fn delete_links_for_user(&self, user_id: UserId) -> StorageResult<u64>;
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64>;
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -407,7 +406,7 @@ pub struct DpopProofId(pub [u8; 32]);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsedDpopProof {
     pub id: DpopProofId,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 #[async_trait]
@@ -416,5 +415,5 @@ pub trait DpopProofStore: Send + Sync {
     // or not.
     async fn use_proof(&self, proof: UsedDpopProof) -> StorageResult<bool>;
 
-    async fn purge_expired(&self, now: DateTime<Utc>) -> StorageResult<u64>;
+    async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64>;
 }

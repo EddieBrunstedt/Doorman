@@ -33,7 +33,7 @@ impl RateLimiter for RedisRateLimiter {
         key: &RateLimitKey,
         policy: RateLimitPolicy,
     ) -> StorageResult<RateLimitDecision> {
-        let now_ms = self.clock.now().timestamp_millis();
+        let now_ms = self.clock.now().as_millisecond();
         let window_ms_u128 = policy.window.as_millis();
         let window_ms = i64::try_from(window_ms_u128)
             .map_err(|_| StorageError::msg("rate limit window overflows i64 milliseconds"))?;

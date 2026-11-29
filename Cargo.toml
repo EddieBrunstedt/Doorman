@@ -37,7 +37,7 @@ all = { level = "deny", priority = -1 }
 [workspace.dependencies]
 async-trait = "0.1"
 base64 = "0.23"
-chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+jiff = { version = "1", default-features = false, features = ["std", "serde"] }
 openssl = "0.10"
 proptest = "1"
 rand = "0.10"
