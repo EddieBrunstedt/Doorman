@@ -1,10 +1,19 @@
-use axum::http::{Method, StatusCode};
-use doorman_axum::dto::{PasskeyDto, Reauthentication};
-use doorman_core::reauth::{ReauthAction, ReauthPolicy};
-use serde_json::{Value, json};
+use std::sync::Arc;
 
-use crate::common::{ResidentAuthenticator, TestApp, harness_core, rp_origin};
+use axum::Router;
+use axum::body::{Body, Bytes};
+use axum::http::{Method, Request, StatusCode};
+use axum::routing::post;
+use doorman_axum::dto::{PasskeyDto, Reauthentication};
+use doorman_axum::{AuthService, PurgeSchedule};
 use doorman_core::assembly::AuthCoreRequired;
+use doorman_core::memory::InMemoryStorage;
+use doorman_core::reauth::{ReauthAction, ReauthPolicy};
+use doorman_test_support::CapturingEmailSender;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use crate::common::{ResidentAuthenticator, TestApp, core_builder, harness_core, rp_origin};
 
 #[tokio::test]
 async fn every_session_route_refuses_a_request_without_a_session() {
@@ -235,4 +244,44 @@ async fn gated_routes_require_and_accept_a_reauthentication() {
         };
         assert_eq!(accepted.status, succeeded, "{gated:?}");
     }
+}
+
+#[tokio::test]
+async fn auth_routes_refuse_bodies_over_64_kib_without_capping_host_routes() {
+    let app = TestApp::new();
+    let oversized = json!({
+        "challenge_id": "some-challenge",
+        "response": { "rawId": "A".repeat(70 * 1024) },
+    });
+    let reply = app
+        .post("/auth/passkey/authenticate/finish")
+        .json(&oversized)
+        .send()
+        .await;
+    assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
+
+    let core = core_builder(
+        InMemoryStorage::new().all_stores(),
+        Arc::new(CapturingEmailSender::new()),
+    )
+    .build();
+    let auth = AuthService::builder(core, PurgeSchedule::external())
+        .build()
+        .expect("auth built");
+    let router = Router::new().merge(auth.router()).route(
+        "/host-upload",
+        post(|body: Bytes| async move { body.len().to_string() }),
+    );
+    let payload = vec![b'x'; 70 * 1024];
+    let response = router
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/host-upload")
+                .body(Body::from(payload))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
 }

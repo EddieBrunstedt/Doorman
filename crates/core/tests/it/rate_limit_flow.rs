@@ -4,13 +4,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use doorman_core::audit::{Actor, AuditEventKind};
 use doorman_core::client_ip::ClientIp;
 use doorman_core::destructive::DestructiveAction;
+use doorman_core::encoding::hex;
 use doorman_core::error::{Error, StorageError, StorageResult};
 use doorman_core::memory::InMemoryRateLimiter;
+use doorman_core::passkey::MAX_CREDENTIAL_ID_LEN;
 use doorman_core::rate_limit::{
     RateLimit, RateLimitDecision, RateLimitKey, RateLimitPolicy, RateLimiter, RateLimiting,
     RateLimits,
@@ -18,6 +18,7 @@ use doorman_core::rate_limit::{
 use doorman_core::session::{RequestTransport, ResolvedSession, SessionContext};
 use doorman_core::storage::{SessionId, UserId};
 use doorman_test_support::{CLIENT_IP, request_context};
+use sha2::{Digest, Sha256};
 use webauthn_rs_proto::PublicKeyCredential;
 
 use crate::common::{
@@ -25,6 +26,10 @@ use crate::common::{
 };
 
 const EMAIL: &str = "alice@example.com";
+
+fn subject_hash(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
 
 #[derive(Default)]
 struct Recording {
@@ -192,34 +197,40 @@ impl Step {
                     format!("login_finish_per_passkey:{subject}"),
                 ),
             ],
-            Self::SignupRequest => vec![
-                (
-                    RateLimit::SignupRequestPerIp,
-                    format!("signup_request_per_ip:{ip}"),
-                ),
-                (
-                    RateLimit::SignupRequestPerEmail,
-                    format!("signup_request_per_email:{EMAIL}"),
-                ),
-            ],
-            Self::RecoveryRequest => vec![
-                (
-                    RateLimit::RecoveryRequestPerIp,
-                    format!("recovery_request_per_ip:{ip}"),
-                ),
-                (
-                    RateLimit::RecoveryRequestPerEmail,
-                    format!("recovery_request_per_email:{EMAIL}"),
-                ),
-                (
-                    RateLimit::RecoveryRequestPerEmailDaily,
-                    format!("recovery_request_per_email_daily:{EMAIL}"),
-                ),
-                (
-                    RateLimit::RecoveryRequestGlobal,
-                    "recovery_request_global".to_owned(),
-                ),
-            ],
+            Self::SignupRequest => {
+                let email = subject_hash(EMAIL.as_bytes());
+                vec![
+                    (
+                        RateLimit::SignupRequestPerIp,
+                        format!("signup_request_per_ip:{ip}"),
+                    ),
+                    (
+                        RateLimit::SignupRequestPerEmail,
+                        format!("signup_request_per_email:{email}"),
+                    ),
+                ]
+            }
+            Self::RecoveryRequest => {
+                let email = subject_hash(EMAIL.as_bytes());
+                vec![
+                    (
+                        RateLimit::RecoveryRequestPerIp,
+                        format!("recovery_request_per_ip:{ip}"),
+                    ),
+                    (
+                        RateLimit::RecoveryRequestPerEmail,
+                        format!("recovery_request_per_email:{email}"),
+                    ),
+                    (
+                        RateLimit::RecoveryRequestPerEmailDaily,
+                        format!("recovery_request_per_email_daily:{email}"),
+                    ),
+                    (
+                        RateLimit::RecoveryRequestGlobal,
+                        "recovery_request_global".to_owned(),
+                    ),
+                ]
+            }
             Self::EmailChangeRequest => vec![
                 (
                     RateLimit::EmailChangeRequestPerIp,
@@ -271,7 +282,7 @@ async fn take_from(
         .build();
     let prepared = step.prepare(&h).await;
     let subject = match &prepared {
-        Prepared::LoginFinish { assertion, .. } => URL_SAFE_NO_PAD.encode(&assertion.raw_id),
+        Prepared::LoginFinish { assertion, .. } => subject_hash(assertion.raw_id.as_ref()),
         Prepared::EmailChangeRequest { user_id, .. } => user_id.to_string(),
         _ => String::new(),
     };
@@ -455,4 +466,109 @@ async fn one_ipv6_network_is_one_client_to_a_per_ip_limit() {
         .start_authentication(neighbour)
         .await
         .expect("a neighbouring /64 has its own bucket");
+}
+
+#[tokio::test]
+async fn login_finish_refuses_empty_or_oversized_credential_ids_without_charging_or_redeeming() {
+    let limiter = Arc::new(Recording::default());
+    let h = Harness::builder()
+        .rate_limiting(RateLimiting::enforced(limiter.clone()))
+        .build();
+    let user = make_user(&h, EMAIL).await;
+    let mut wa = authenticator();
+    let passkey = register_passkey(&h, user.id, &mut wa, None).await;
+    let (challenge_id, options) = h
+        .passkey
+        .start_authentication(request_context())
+        .await
+        .expect("start login");
+    let valid = wa.do_authentication(options, &passkey.credential_id);
+
+    let audited_before = h.audit.events().len();
+    limiter.arm();
+
+    for invalid_id in [
+        Vec::new(),
+        vec![7u8; MAX_CREDENTIAL_ID_LEN + 1],
+        vec![7u8; 1_000_000],
+    ] {
+        let mut assertion = valid.clone();
+        assertion.raw_id = invalid_id;
+        let err = h
+            .passkey
+            .finish_authentication(
+                &challenge_id,
+                &assertion,
+                RequestTransport::Cookie,
+                request_context(),
+            )
+            .await
+            .expect_err("out-of-range credential ID refused");
+        assert!(matches!(err, Error::PasskeyNotFound), "{err:?}");
+    }
+
+    assert!(
+        limiter.charged().is_empty(),
+        "out-of-range credential IDs charged the rate limiter: {:?}",
+        limiter.charged(),
+    );
+    assert_eq!(h.audit.events().len(), audited_before);
+
+    // The login challenge stayed untouched and can still finish with the real assertion.
+    h.passkey
+        .finish_authentication(
+            &challenge_id,
+            &valid,
+            RequestTransport::Cookie,
+            request_context(),
+        )
+        .await
+        .expect("valid assertion still succeeds");
+}
+
+#[tokio::test]
+async fn login_finish_keys_passkey_rate_limit_by_fixed_size_hash() {
+    let limiter = Arc::new(Recording::default());
+    let h = Harness::builder()
+        .rate_limiting(RateLimiting::enforced(limiter.clone()))
+        .build();
+    let user = make_user(&h, EMAIL).await;
+    let mut wa = authenticator();
+    let passkey = register_passkey(&h, user.id, &mut wa, None).await;
+    let (challenge_id, options) = h
+        .passkey
+        .start_authentication(request_context())
+        .await
+        .expect("start login");
+    let template = wa.do_authentication(options, &passkey.credential_id);
+
+    let id_a = vec![0xaa; MAX_CREDENTIAL_ID_LEN];
+    let id_b = vec![0xbb; MAX_CREDENTIAL_ID_LEN];
+
+    limiter.arm();
+    for id in [&id_a, &id_a, &id_b] {
+        let mut assertion = template.clone();
+        assertion.raw_id = id.clone();
+        let _ = h
+            .passkey
+            .finish_authentication(
+                &challenge_id,
+                &assertion,
+                RequestTransport::Cookie,
+                request_context(),
+            )
+            .await;
+    }
+
+    let passkey_keys: Vec<_> = limiter
+        .charged()
+        .into_iter()
+        .filter(|key| key.starts_with("login_finish_per_passkey:"))
+        .collect();
+    assert_eq!(passkey_keys.len(), 3);
+    assert_eq!(passkey_keys[0], passkey_keys[1]);
+    assert_ne!(passkey_keys[0], passkey_keys[2]);
+    for key in &passkey_keys {
+        assert_eq!(key.len(), "login_finish_per_passkey:".len() + 64);
+    }
 }

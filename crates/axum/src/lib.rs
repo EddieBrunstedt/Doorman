@@ -36,8 +36,13 @@ pub use session::{AuthContext, SessionLayer};
 pub use state::AuthState;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 
 use doorman_core::assembly::AuthCore;
+
+// Every auth payload — including a passkey registration with an attestation certificate chain —
+// fits well within 64 KiB; capping the router keeps large bodies from being buffered and parsed.
+const MAX_REQUEST_BODY_BYTES: usize = 64 * 1024;
 
 pub struct AuthService {
     state: AuthState,
@@ -52,7 +57,11 @@ impl AuthService {
     pub fn router(&self) -> Router {
         // The routes carry the layer themselves, so they stay checked however the host wires them.
         Router::new()
-            .nest("/auth", routes::router(self.state.clone()))
+            .nest(
+                "/auth",
+                routes::router(self.state.clone())
+                    .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES)),
+            )
             .route_layer(self.session_layer())
     }
 

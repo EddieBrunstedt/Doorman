@@ -10,7 +10,7 @@ use crate::audit::AuthFailureReason;
 use crate::clock::Clock;
 use crate::context::CoreDeps;
 use crate::error::{Error, Result};
-use crate::passkey::PasskeyMetadata;
+use crate::passkey::{CredentialId, PasskeyMetadata};
 use crate::passkey_format;
 use crate::storage::{PasskeyStore, PasskeyUse, StoredPasskey, User, UserId};
 use crate::user_records::UserRecords;
@@ -61,10 +61,14 @@ impl AssertionVerifier {
             PendingAssertion::Login(_) => None,
             PendingAssertion::Reauth { user_id, .. } => Some(*user_id),
         };
-        let stored = self
-            .passkeys
-            .find_passkey_by_credential_id(response.raw_id.as_ref())
-            .await?;
+        let stored = match CredentialId::parse(response.raw_id.as_ref()) {
+            Some(id) => {
+                self.passkeys
+                    .find_passkey_by_credential_id(id.as_bytes())
+                    .await?
+            }
+            None => None,
+        };
         let stored = match (stored, expected_user) {
             (Some(stored), None) if user_id_from_handle(response) == Some(stored.user_id) => stored,
             (Some(stored), Some(expected)) if stored.user_id == expected => stored,

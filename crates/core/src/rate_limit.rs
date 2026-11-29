@@ -3,13 +3,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::audit::{Actor, AuditDispatch, AuditEventKind};
 use crate::email::EmailAddress;
+use crate::encoding::hex;
 use crate::error::{Error, Result, StorageResult};
+use crate::passkey::CredentialId;
 use crate::session::SessionContext;
 use crate::storage::UserId;
 
@@ -204,10 +205,16 @@ pub trait RateLimiter: Send + Sync {
 
 pub(crate) enum Attempt<'a> {
     LoginStart,
-    LoginFinish { passkey: &'a [u8] },
+    LoginFinish { passkey: CredentialId<'a> },
     SignupRequest { email: &'a EmailAddress },
     RecoveryRequest { email: &'a EmailAddress },
     EmailChangeRequest { user_id: UserId },
+}
+
+// Hashing variable-length subjects keeps every bucket key fixed-size and avoids storing raw
+// credential IDs or email addresses in rate-limiter key names.
+fn hash_subject(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
 }
 
 impl Attempt<'_> {
@@ -218,18 +225,21 @@ impl Attempt<'_> {
             Self::LoginStart => vec![RateLimit::LoginStartPerIp.charging(&ip)],
             Self::LoginFinish { passkey } => vec![
                 RateLimit::LoginFinishPerIp.charging(&ip),
-                RateLimit::LoginFinishPerPasskey.charging(&URL_SAFE_NO_PAD.encode(passkey)),
+                RateLimit::LoginFinishPerPasskey.charging(&hash_subject(passkey.as_bytes())),
             ],
             Self::SignupRequest { email } => vec![
                 RateLimit::SignupRequestPerIp.charging(&ip),
-                RateLimit::SignupRequestPerEmail.charging(email.as_str()),
+                RateLimit::SignupRequestPerEmail.charging(&hash_subject(email.as_str().as_bytes())),
             ],
-            Self::RecoveryRequest { email } => vec![
-                RateLimit::RecoveryRequestPerIp.charging(&ip),
-                RateLimit::RecoveryRequestPerEmail.charging(email.as_str()),
-                RateLimit::RecoveryRequestPerEmailDaily.charging(email.as_str()),
-                RateLimit::RecoveryRequestGlobal.charging_everyone(),
-            ],
+            Self::RecoveryRequest { email } => {
+                let email_hash = hash_subject(email.as_str().as_bytes());
+                vec![
+                    RateLimit::RecoveryRequestPerIp.charging(&ip),
+                    RateLimit::RecoveryRequestPerEmail.charging(&email_hash),
+                    RateLimit::RecoveryRequestPerEmailDaily.charging(&email_hash),
+                    RateLimit::RecoveryRequestGlobal.charging_everyone(),
+                ]
+            }
             Self::EmailChangeRequest { user_id } => vec![
                 RateLimit::EmailChangeRequestPerIp.charging(&ip),
                 RateLimit::EmailChangeRequestPerUser.charging(&user_id.to_string()),

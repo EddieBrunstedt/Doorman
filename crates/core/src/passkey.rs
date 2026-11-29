@@ -33,6 +33,23 @@ pub const MAX_PASSKEY_NAME_LEN: usize = 255;
 // WebAuthn's own limit, which webauthn-rs leaves to the relying party to enforce.
 pub const MAX_CREDENTIAL_ID_LEN: usize = 1023;
 
+// Only `parse` builds one, so rate limiting and storage never see an unbounded ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CredentialId<'a>(&'a [u8]);
+
+impl<'a> CredentialId<'a> {
+    pub(crate) fn parse(raw: &'a [u8]) -> Option<Self> {
+        if raw.is_empty() || raw.len() > MAX_CREDENTIAL_ID_LEN {
+            return None;
+        }
+        Some(Self(raw))
+    }
+
+    pub(crate) fn as_bytes(&self) -> &'a [u8] {
+        self.0
+    }
+}
+
 // Only `parse` builds one, so storage never sees a name that skipped it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PasskeyName(String);
@@ -222,14 +239,12 @@ impl PasskeyManager {
     ) -> Result<AuthenticationOutcome> {
         let _latency = AuthLatencyGuard::start(self.metrics.clone());
         let transport = self.records.check_transport(&transport)?;
+        let Some(passkey) = CredentialId::parse(response.raw_id.as_ref()) else {
+            return Err(Error::PasskeyNotFound);
+        };
 
         self.rate_limits
-            .enforce(
-                &context,
-                Attempt::LoginFinish {
-                    passkey: response.raw_id.as_ref(),
-                },
-            )
+            .enforce(&context, Attempt::LoginFinish { passkey })
             .await?;
 
         let pending = self.challenges.redeem_login(challenge_id, &context).await?;
@@ -347,8 +362,11 @@ pub(crate) async fn find_owned_passkey(
     user_id: UserId,
     credential_id: &[u8],
 ) -> Result<StoredPasskey> {
+    let Some(credential_id) = CredentialId::parse(credential_id) else {
+        return Err(Error::PasskeyNotFound);
+    };
     let Some(passkey) = passkeys
-        .find_passkey_by_credential_id(credential_id)
+        .find_passkey_by_credential_id(credential_id.as_bytes())
         .await?
     else {
         tracing::warn!(
@@ -424,9 +442,9 @@ impl PasskeyMetadata {
 }
 
 pub(crate) fn check_credential_id(credential_id: &[u8]) -> Result<()> {
-    if credential_id.len() > MAX_CREDENTIAL_ID_LEN {
+    if CredentialId::parse(credential_id).is_none() {
         return Err(Error::Webauthn(format!(
-            "credential ID exceeds {MAX_CREDENTIAL_ID_LEN} bytes"
+            "credential ID must be 1..={MAX_CREDENTIAL_ID_LEN} bytes"
         )));
     }
     Ok(())
@@ -435,14 +453,75 @@ pub(crate) fn check_credential_id(credential_id: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::{StorageError, StorageResult};
+    use crate::storage::PasskeyUse;
+    use async_trait::async_trait;
+
+    struct FailingPasskeyStore;
+
+    #[async_trait]
+    impl PasskeyStore for FailingPasskeyStore {
+        async fn add_passkey(&self, _: StoredPasskey) -> StorageResult<()> {
+            Err(StorageError::msg("passkey store should not be called"))
+        }
+
+        async fn record_passkey_use(&self, _: &[u8], _: PasskeyUse) -> StorageResult<()> {
+            Err(StorageError::msg("passkey store should not be called"))
+        }
+
+        async fn set_passkey_name(&self, _: &[u8], _: Option<&str>) -> StorageResult<()> {
+            Err(StorageError::msg("passkey store should not be called"))
+        }
+
+        async fn list_passkeys_for_user(&self, _: UserId) -> StorageResult<Vec<StoredPasskey>> {
+            Err(StorageError::msg("passkey store should not be called"))
+        }
+
+        async fn find_passkey_by_credential_id(
+            &self,
+            _: &[u8],
+        ) -> StorageResult<Option<StoredPasskey>> {
+            Err(StorageError::msg("passkey store should not be called"))
+        }
+
+        async fn delete_passkey(&self, _: &[u8]) -> StorageResult<()> {
+            Err(StorageError::msg("passkey store should not be called"))
+        }
+
+        async fn delete_passkeys_for_user(&self, _: UserId) -> StorageResult<u64> {
+            Err(StorageError::msg("passkey store should not be called"))
+        }
+    }
 
     #[test]
-    fn credential_id_is_refused_past_the_webauthn_limit() {
+    fn credential_id_is_refused_when_empty_or_past_the_webauthn_limit() {
+        assert!(CredentialId::parse(&[]).is_none());
+        assert!(CredentialId::parse(&[0]).is_some());
+        assert!(CredentialId::parse(&[0; MAX_CREDENTIAL_ID_LEN]).is_some());
+        assert!(CredentialId::parse(&[0; MAX_CREDENTIAL_ID_LEN + 1]).is_none());
+
+        assert!(matches!(check_credential_id(&[]), Err(Error::Webauthn(_))));
+        assert!(check_credential_id(&[0]).is_ok());
         assert!(check_credential_id(&[0; MAX_CREDENTIAL_ID_LEN]).is_ok());
         assert!(matches!(
             check_credential_id(&[0; MAX_CREDENTIAL_ID_LEN + 1]),
             Err(Error::Webauthn(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn find_owned_passkey_refuses_out_of_range_ids_without_querying_storage() {
+        let store = FailingPasskeyStore;
+        let user_id = UserId::new();
+
+        for invalid in [Vec::new(), vec![7u8; MAX_CREDENTIAL_ID_LEN + 1]] {
+            let err = find_owned_passkey(&store, user_id, &invalid).await;
+            assert!(
+                matches!(err, Err(Error::PasskeyNotFound)),
+                "len {}: {err:?}",
+                invalid.len()
+            );
+        }
     }
 
     #[test]
