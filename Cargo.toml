@@ -17,7 +17,6 @@ members = [
 version = "0.1.0"
 authors = ["Eddie Brunstedt <eddie.brunstedt@protonmail.com>"]
 edition = "2024"
-homepage = "https://github.com/EddieBrunstedt/Doorman"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/EddieBrunstedt/Doorman"
 # MSRV tracks a recent stable release rather than the dependency tree's floor.
