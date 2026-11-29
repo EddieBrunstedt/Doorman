@@ -12,9 +12,6 @@ pub enum Error {
     #[error(transparent)]
     Storage(#[from] StorageError),
 
-    #[error(transparent)]
-    Email(#[from] EmailError),
-
     #[error("session not found")]
     SessionNotFound,
 

@@ -132,6 +132,35 @@ impl EmailLinks {
         }
     }
 
+    // Replaces any prior link for this user and purpose without handing out a token, then discards
+    // the placeholder row. Used when a request is suppressed silently so a caller cannot probe it
+    // by testing whether an earlier link still redeems.
+    pub(crate) async fn clear(&self, owner: &User) -> Result<Option<OwnerRefusal>> {
+        if let Some(refusal) = owner_refusal(owner, EmailLink::signup_stage(self.purpose)) {
+            return Ok(Some(refusal));
+        }
+        let now = self.clock.now();
+        let expires_at = self.lifetime.ends(now);
+        let (_token, token_hash) = generate_token()?;
+        self.links
+            .replace_link(EmailLink {
+                token_hash,
+                user_id: owner.id,
+                purpose: self.purpose,
+                owner_email: owner.email.clone(),
+                new_email: None,
+                session_id: None,
+                created_at: now,
+                expires_at,
+            })
+            .await?;
+        self.discard(&token_hash).await;
+        match self.records.confirm_written(owner.id, async {}).await? {
+            Ok(_) => Ok(None),
+            Err(refusal) => Ok(Some(refusal)),
+        }
+    }
+
     async fn discard(&self, token_hash: &TokenHash) {
         if let Err(error) = self.links.redeem_link(token_hash).await {
             tracing::warn!(%error, "refused email link left behind; it was never sent");

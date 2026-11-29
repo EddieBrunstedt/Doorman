@@ -1,14 +1,16 @@
-use crate::audit::{AuditDispatch, AuditEventKind};
+use crate::audit::{Actor, AuditDispatch, AuditEventKind};
+use crate::background::BackgroundTasks;
 use crate::context::CoreDeps;
 use crate::email::{EmailAddress, Mailer};
 use crate::email_link::{EmailLinks, Issued, LinkTemplate};
 use crate::error::{Error, Result};
 use crate::lifetime::Lifetime;
+use crate::rate_limit::{Attempt, RateLimitEnforcer};
 use crate::reauth::Cleared;
 use crate::security_notice::{SecurityNotice, SecurityNotices};
 use crate::session::SessionContext;
-use crate::storage::{EmailLinkPurpose, User};
-use crate::user_records::{OwnerRefusal, UserRecords};
+use crate::storage::{EmailLinkPurpose, SessionId, User, UserId};
+use crate::user_records::UserRecords;
 
 #[derive(Clone)]
 pub struct UserConfig {
@@ -37,6 +39,8 @@ pub struct EmailChangeOutcome {
 pub struct UserManager {
     records: UserRecords,
     link: EmailLinks,
+    background: BackgroundTasks,
+    rate_limits: RateLimitEnforcer,
     audit: AuditDispatch,
     mailer: Mailer,
     notices: SecurityNotices,
@@ -53,6 +57,8 @@ impl UserManager {
         Self {
             records: UserRecords::new(deps),
             link,
+            background: deps.background.clone(),
+            rate_limits: deps.rate_limits.clone(),
             audit: deps.audit.clone(),
             mailer: deps.mailer.clone(),
             notices: deps.notices.clone(),
@@ -66,29 +72,98 @@ impl UserManager {
     ) -> Result<()> {
         let session = cleared.session();
         let address = EmailAddress::parse(new_email)?;
+        let actor = cleared.actor();
 
-        if self.records.find_by_email(&address).await?.is_some() {
-            tracing::warn!(outcome = "email_in_use", "email change rejected");
-            return Err(Error::EmailAlreadyInUse);
-        }
+        self.rate_limits
+            .enforce_for(
+                actor.clone(),
+                session.context(),
+                Attempt::EmailChangeRequest {
+                    user_id: session.user_id,
+                },
+            )
+            .await?;
 
-        let user = self.records.find(session.user_id).await?;
-        let url = match self
-            .link
-            .issue(&user, Some(&address), Some(session.id))
-            .await?
-        {
-            Issued::Link(url) => url,
-            Issued::Refused(OwnerRefusal::UserDisabled) => {
-                tracing::warn!(outcome = "user_disabled", "email change rejected");
-                return Err(Error::UserDisabled);
+        let user_id = session.user_id;
+        let session_id = session.id;
+        // Target address lookup, link write and mail delivery all vary with whether another user
+        // holds the address, so they run off the request path.
+        let manager = self.clone();
+        self.background
+            .dispatch("email_change_request", async move {
+                manager
+                    .complete_email_change_request(user_id, session_id, actor, address)
+                    .await;
+            })?;
+        Ok(())
+    }
+
+    async fn complete_email_change_request(
+        self,
+        user_id: UserId,
+        session_id: SessionId,
+        actor: Actor,
+        address: EmailAddress,
+    ) {
+        let user = match self.records.find(user_id).await {
+            Ok(user) => user,
+            Err(Error::UserNotFound) => {
+                tracing::warn!(outcome = "user_not_found", "email change request skipped");
+                return;
             }
-            Issued::Refused(refusal) => return Err(refusal.into_error()),
+            Err(error) => {
+                tracing::error!(%error, "email change request failed");
+                return;
+            }
+        };
+
+        let in_use = match self.records.find_by_email(&address).await {
+            Ok(existing) => existing.is_some(),
+            Err(error) => {
+                tracing::error!(%error, "email change request failed");
+                return;
+            }
+        };
+
+        let confirmation_url = if in_use {
+            match self.link.clear(&user).await {
+                Ok(None) => None,
+                Ok(Some(refusal)) => {
+                    tracing::warn!(outcome = ?refusal, "email change request refused");
+                    return;
+                }
+                Err(error) => {
+                    tracing::error!(%error, "email change request failed");
+                    return;
+                }
+            }
+        } else {
+            match self
+                .link
+                .issue(&user, Some(&address), Some(session_id))
+                .await
+            {
+                Ok(Issued::Link(url)) => Some(url),
+                Ok(Issued::Refused(refusal)) => {
+                    tracing::warn!(outcome = ?refusal, "email change request refused");
+                    return;
+                }
+                Err(error) => {
+                    tracing::error!(%error, "email change request failed");
+                    return;
+                }
+            }
         };
 
         // Whoever holds the session may own the new address, and its mail server
-        // can take the link yet fail the send. So the old address hears of the
-        // change, and the audit records it, before the link leaves.
+        // can take the link yet fail the send. So the audit records the request and
+        // the old address hears of it before the link leaves — and both run even
+        // when the target address is already in use, so the caller's own inbox
+        // cannot distinguish taken addresses from free ones.
+        self.audit
+            .emit(actor, AuditEventKind::EmailChangeRequested { user_id })
+            .await;
+
         self.notices
             .send(
                 &user,
@@ -98,22 +173,24 @@ impl UserManager {
             )
             .await;
 
-        self.audit
-            .emit(
-                cleared.actor(),
-                AuditEventKind::EmailChangeRequested { user_id: user.id },
+        let Some(url) = confirmation_url else {
+            tracing::info!(
+                outcome = "email_in_use",
+                "email change confirmation suppressed"
+            );
+            return;
+        };
+
+        self.mailer
+            .send_to_best_effort(
+                user.id,
+                address.as_str(),
+                "email change confirmation",
+                |templates| {
+                    templates.email_change_confirmation_email(&user, address.as_str(), &url)
+                },
             )
             .await;
-
-        // The link is the whole flow, so a failed send fails the request. Unlike
-        // in signup and recovery, that reveals nothing: the request needs a
-        // session, and no user has the new address.
-        self.mailer
-            .send(address.as_str(), |templates| {
-                templates.email_change_confirmation_email(&user, address.as_str(), &url)
-            })
-            .await?;
-        Ok(())
     }
 
     #[tracing::instrument(skip(self, token, context), fields(user_id = tracing::field::Empty))]

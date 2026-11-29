@@ -31,6 +31,10 @@ impl LiveSession {
     pub(crate) fn actor(&self) -> Actor {
         Actor::session(self.session.id, &self.context)
     }
+
+    pub(crate) fn context(&self) -> &SessionContext {
+        &self.context
+    }
 }
 
 impl Deref for LiveSession {

@@ -7,10 +7,11 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 
-use crate::audit::{AuditDispatch, AuditEventKind};
+use crate::audit::{Actor, AuditDispatch, AuditEventKind};
 use crate::email::EmailAddress;
 use crate::error::{Error, Result, StorageResult};
 use crate::session::SessionContext;
+use crate::storage::UserId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -25,6 +26,8 @@ pub enum RateLimit {
     RecoveryRequestPerEmail,
     RecoveryRequestPerEmailDaily,
     RecoveryRequestGlobal,
+    EmailChangeRequestPerIp,
+    EmailChangeRequestPerUser,
 }
 
 impl RateLimit {
@@ -39,6 +42,8 @@ impl RateLimit {
             Self::RecoveryRequestPerEmail => "recovery_request_per_email",
             Self::RecoveryRequestPerEmailDaily => "recovery_request_per_email_daily",
             Self::RecoveryRequestGlobal => "recovery_request_global",
+            Self::EmailChangeRequestPerIp => "email_change_request_per_ip",
+            Self::EmailChangeRequestPerUser => "email_change_request_per_user",
         }
     }
 
@@ -63,6 +68,8 @@ pub struct RateLimits {
     pub recovery_request_per_email: Option<RateLimitPolicy>,
     pub recovery_request_per_email_daily: Option<RateLimitPolicy>,
     pub recovery_request_global: Option<RateLimitPolicy>,
+    pub email_change_request_per_ip: Option<RateLimitPolicy>,
+    pub email_change_request_per_user: Option<RateLimitPolicy>,
 }
 
 impl RateLimits {
@@ -77,6 +84,8 @@ impl RateLimits {
             recovery_request_per_email: None,
             recovery_request_per_email_daily: None,
             recovery_request_global: None,
+            email_change_request_per_ip: None,
+            email_change_request_per_user: None,
         }
     }
 
@@ -91,6 +100,8 @@ impl RateLimits {
             RateLimit::RecoveryRequestPerEmail => self.recovery_request_per_email,
             RateLimit::RecoveryRequestPerEmailDaily => self.recovery_request_per_email_daily,
             RateLimit::RecoveryRequestGlobal => self.recovery_request_global,
+            RateLimit::EmailChangeRequestPerIp => self.email_change_request_per_ip,
+            RateLimit::EmailChangeRequestPerUser => self.email_change_request_per_user,
         }
     }
 }
@@ -110,6 +121,8 @@ impl Default for RateLimits {
             recovery_request_per_email: Some(RateLimitPolicy::new(5, HOUR)),
             recovery_request_per_email_daily: Some(RateLimitPolicy::new(10, DAY)),
             recovery_request_global: None,
+            email_change_request_per_ip: Some(RateLimitPolicy::new(10, HOUR)),
+            email_change_request_per_user: Some(RateLimitPolicy::new(5, HOUR)),
         }
     }
 }
@@ -194,6 +207,7 @@ pub(crate) enum Attempt<'a> {
     LoginFinish { passkey: &'a [u8] },
     SignupRequest { email: &'a EmailAddress },
     RecoveryRequest { email: &'a EmailAddress },
+    EmailChangeRequest { user_id: UserId },
 }
 
 impl Attempt<'_> {
@@ -215,6 +229,10 @@ impl Attempt<'_> {
                 RateLimit::RecoveryRequestPerEmail.charging(email.as_str()),
                 RateLimit::RecoveryRequestPerEmailDaily.charging(email.as_str()),
                 RateLimit::RecoveryRequestGlobal.charging_everyone(),
+            ],
+            Self::EmailChangeRequest { user_id } => vec![
+                RateLimit::EmailChangeRequestPerIp.charging(&ip),
+                RateLimit::EmailChangeRequestPerUser.charging(&user_id.to_string()),
             ],
         }
     }
@@ -239,6 +257,15 @@ impl RateLimitEnforcer {
         context: &SessionContext,
         attempt: Attempt<'_>,
     ) -> Result<()> {
+        self.enforce_for(context, context, attempt).await
+    }
+
+    pub(crate) async fn enforce_for(
+        &self,
+        actor: impl Into<Actor>,
+        context: &SessionContext,
+        attempt: Attempt<'_>,
+    ) -> Result<()> {
         let RateLimiting::Enforced { limiter, limits } = &self.rate_limiting else {
             return Ok(());
         };
@@ -250,7 +277,7 @@ impl RateLimitEnforcer {
                 limiter.check_and_charge(&key, policy).await?
             {
                 self.audit
-                    .emit(context, AuditEventKind::RateLimited { limit })
+                    .emit(actor, AuditEventKind::RateLimited { limit })
                     .await;
                 return Err(Error::RateLimited { retry_after });
             }

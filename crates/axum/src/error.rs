@@ -97,7 +97,6 @@ fn json_error(status: StatusCode, code: &'static str, message: String) -> Respon
 fn classify(err: &Error) -> (StatusCode, &'static str) {
     match err {
         Error::Storage(_) => (StatusCode::INTERNAL_SERVER_ERROR, "storage_error"),
-        Error::Email(_) => (StatusCode::INTERNAL_SERVER_ERROR, "email_error"),
         Error::SessionNotFound => (StatusCode::UNAUTHORIZED, "session_not_found"),
         Error::DpopSessionNotAllowed => (StatusCode::FORBIDDEN, "dpop_session_not_allowed"),
         Error::InvalidDpopProof => (StatusCode::UNAUTHORIZED, "invalid_dpop_proof"),
@@ -129,7 +128,7 @@ fn classify(err: &Error) -> (StatusCode, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use doorman_core::error::{EmailError, StorageError};
+    use doorman_core::error::StorageError;
     use std::time::Duration;
 
     fn retry_after_secs(retry_after: Duration) -> String {
@@ -173,11 +172,6 @@ mod tests {
                 Error::Storage(StorageError::msg("x")),
                 S::INTERNAL_SERVER_ERROR,
                 "storage_error",
-            ),
-            (
-                Error::Email(EmailError::msg("x")),
-                S::INTERNAL_SERVER_ERROR,
-                "email_error",
             ),
             (Error::SessionNotFound, S::UNAUTHORIZED, "session_not_found"),
             (

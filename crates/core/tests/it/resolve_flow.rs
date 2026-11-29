@@ -233,6 +233,7 @@ async fn the_user_read_is_fresh_in_every_process() {
         )
         .await
         .expect("request email change");
+    h.drain().await;
     h.user
         .confirm_email_change(&last_email_change_token(&h), request_context())
         .await
@@ -262,6 +263,7 @@ async fn a_security_notice_goes_to_the_address_changed_in_another_process() {
         )
         .await
         .expect("request email change");
+    h.drain().await;
     h.user
         .confirm_email_change(&last_email_change_token(&h), request_context())
         .await

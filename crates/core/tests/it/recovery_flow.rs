@@ -171,6 +171,7 @@ async fn recovery_started_before_an_email_change_cannot_finish() {
         )
         .await
         .expect("request email change");
+    h.drain().await;
     h.user
         .confirm_email_change(&last_email_change_token(&h), request_context())
         .await

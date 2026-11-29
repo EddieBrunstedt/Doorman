@@ -1936,6 +1936,7 @@ async fn login_and_email_change_report_the_users_passkey_count() {
         )
         .await
         .expect("request email change");
+    h.drain().await;
     let confirmed = h
         .user
         .confirm_email_change(&last_email_change_token(&h), request_context())

@@ -139,6 +139,7 @@ async fn operator_delete_cascades_all_stores() {
         )
         .await
         .expect("request email change");
+    h.drain().await;
     let email_change_token = last_email_change_token(&h);
     let (challenge_id, _) = h
         .session_manager

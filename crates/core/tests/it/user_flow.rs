@@ -1,15 +1,16 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use doorman_core::Error;
 use doorman_core::audit::{AuditEventKind, RedemptionFailureReason, SecretKind};
 use doorman_core::clock::Clock;
-use doorman_core::destructive::DestructiveAction;
+use doorman_core::destructive::{CurrentSession, DestructiveAction};
 use doorman_core::session::{SessionConfig, SessionExpiry, hash_token};
 use doorman_core::storage::{PasskeyChallengeStore, UserStatus, UserStore};
 use doorman_test_support::{lifetime, request_context};
 
 use crate::common::{
-    Harness, USER_URL, assert_last_redemption_unknown, authenticator, kinds,
+    Harness, NeverDelivers, USER_URL, assert_last_redemption_unknown, authenticator, kinds,
     last_email_change_token, logged_in_user, make_user, operator, passkey_count, provision_user,
     session_count, session_for, session_in_cool_down_for, token_from_email, within_deadline,
 };
@@ -32,6 +33,7 @@ async fn email_change_happy_path() {
         )
         .await
         .expect("request email change");
+    h.drain().await;
 
     let sent = h.email.sent();
     let new_mail = &sent[mail_before..];
@@ -127,8 +129,7 @@ async fn the_old_address_hears_of_an_email_change_even_when_its_link_fails_to_se
     let mail_before = h.email.sent().len();
     h.email.fail_after_successful_sends(mail_before + 1);
 
-    let err = h
-        .session_manager
+    h.session_manager
         .perform(
             &session,
             DestructiveAction::RequestEmailChange {
@@ -138,8 +139,8 @@ async fn the_old_address_hears_of_an_email_change_even_when_its_link_fails_to_se
             request_context(),
         )
         .await
-        .expect_err("a failed link send fails the request");
-    assert!(matches!(err, Error::Email(_)), "got {err:?}");
+        .expect("email change answers before delivery runs");
+    h.drain().await;
 
     let sent = h.email.sent();
     let delivered: Vec<_> = sent[mail_before..]
@@ -179,6 +180,7 @@ async fn email_change_confirm_refuses_address_claimed_since_request() {
         )
         .await
         .expect("request email change");
+    h.drain().await;
     let token = last_email_change_token(&h);
     let holder = make_user(&h, "wanted@example.com").await;
 
@@ -213,6 +215,7 @@ async fn signup_losing_the_race_to_an_email_change_succeeds_silently() {
         )
         .await
         .expect("request email change");
+    h.drain().await;
     let token = last_email_change_token(&h);
 
     let held = h.user_store.hold_next_user_create();
@@ -250,30 +253,125 @@ async fn signup_losing_the_race_to_an_email_change_succeeds_silently() {
 }
 
 #[tokio::test]
-async fn email_change_rejects_address_already_in_use() {
+async fn an_email_change_request_does_not_say_whether_an_address_has_a_user() {
     let h = Harness::fresh();
-    let user = provision_user(&h, "owner@example.com").await;
-    let session = session_for(&h, &user).await;
-    make_user(&h, "taken@example.com").await;
-    let mail_before = h.email.sent().len();
+    let attacker = logged_in_user(&h, "mallory@example.com").await;
+    make_user(&h, "alice@example.com").await;
 
-    let err = h
-        .session_manager
+    // Seed an earlier pending link so the test also checks that requesting a taken address
+    // invalidates it just as requesting a free address does.
+    h.session_manager
         .perform(
-            &session,
+            &attacker.session.session,
             DestructiveAction::RequestEmailChange {
-                new_email: "taken@example.com".into(),
+                new_email: "mallory-alt@example.com".into(),
             },
             None,
             request_context(),
         )
         .await
-        .expect_err("address already in use must be rejected");
-    assert!(matches!(err, Error::EmailAlreadyInUse));
+        .expect("initial email change");
+    h.drain().await;
+    let prior_link = last_email_change_token(&h);
+
+    let ask = |new_email: &str| {
+        h.session_manager.perform(
+            &attacker.session.session,
+            DestructiveAction::RequestEmailChange {
+                new_email: new_email.to_owned(),
+            },
+            None,
+            request_context(),
+        )
+    };
+
+    let mail_before_taken = h.email.sent().len();
+    let taken = ask("alice@example.com").await.expect("taken answers ok");
+    h.drain().await;
+    let taken_mail: Vec<_> = h.email.sent()[mail_before_taken..]
+        .iter()
+        .map(|e| (e.to.clone(), e.subject.clone()))
+        .collect();
+
+    assert_eq!(taken, CurrentSession::Kept);
     assert_eq!(
-        h.email.sent().len(),
-        mail_before,
-        "no email is sent when the target address is already registered",
+        taken_mail,
+        [(
+            "mallory@example.com".to_owned(),
+            "Security notice: email change requested".to_owned(),
+        )],
+        "the taken address receives nothing and the caller's own inbox receives the same notice",
+    );
+    assert!(
+        h.email_links.is_empty(),
+        "no link row is left behind for a taken address",
+    );
+    let prior_redeem = h
+        .user
+        .confirm_email_change(&prior_link, request_context())
+        .await;
+    assert!(
+        matches!(prior_redeem, Err(Error::InvalidEmailLink)),
+        "a taken target still invalidates a prior pending link, got {prior_redeem:?}",
+    );
+
+    let mail_before_free = h.email.sent().len();
+    let free = ask("nobody@example.com").await.expect("free answers ok");
+    h.drain().await;
+    assert_eq!(taken, free);
+
+    let free_mail: Vec<_> = h.email.sent()[mail_before_free..]
+        .iter()
+        .map(|e| (e.to.clone(), e.subject.clone()))
+        .collect();
+    assert_eq!(
+        free_mail,
+        [
+            (
+                "mallory@example.com".to_owned(),
+                "Security notice: email change requested".to_owned(),
+            ),
+            (
+                "nobody@example.com".to_owned(),
+                "Confirm your new email address".to_owned(),
+            ),
+        ],
+    );
+}
+
+#[tokio::test]
+async fn an_email_change_request_answers_as_fast_for_a_free_address_as_for_a_taken_one() {
+    let h = Harness::builder()
+        .email_sender(Arc::new(NeverDelivers))
+        .build();
+    let user = make_user(&h, "mallory@example.com").await;
+    let session = session_for(&h, &user).await;
+    make_user(&h, "alice@example.com").await;
+
+    let answered = |email: &'static str| {
+        let sessions = h.session_manager.clone();
+        let session = session.clone();
+        async move {
+            tokio::time::timeout(
+                Duration::from_millis(500),
+                sessions.perform(
+                    &session,
+                    DestructiveAction::RequestEmailChange {
+                        new_email: email.to_owned(),
+                    },
+                    None,
+                    request_context(),
+                ),
+            )
+            .await
+            .is_ok()
+        }
+    };
+
+    assert!(answered("alice@example.com").await);
+    assert!(
+        answered("nobody@example.com").await,
+        "an email change request must not wait on the email sender",
     );
 }
 
@@ -372,6 +470,7 @@ async fn request_email_change_allowed_once_recovery_cool_down_lapses() {
         )
         .await
         .expect("email change allowed once the cool-down lapses");
+    h.drain().await;
     assert!(
         h.email.sent().len() > mail_before,
         "the confirmation email is sent after the cool-down lapses",
@@ -437,6 +536,7 @@ async fn confirm_refused_for_disabled_user() {
         )
         .await
         .expect("request email change");
+    h.drain().await;
     let confirmation = h
         .email
         .sent()
@@ -491,6 +591,7 @@ async fn delete_user_cascades_all_stores() {
         )
         .await
         .expect("request email change");
+    h.drain().await;
     let email_change_token = last_email_change_token(&h);
     let (challenge_id, _) = h
         .session_manager
@@ -643,6 +744,7 @@ async fn ending_a_session_cancels_the_email_change_it_asked_for() {
             )
             .await
             .expect("request email change");
+        h.drain().await;
         let link = last_email_change_token(&h);
 
         match end {
@@ -772,6 +874,7 @@ async fn revoking_another_session_leaves_the_requesting_sessions_email_change_li
         )
         .await
         .expect("request email change");
+    h.drain().await;
     let link = last_email_change_token(&h);
 
     h.session_manager
@@ -807,30 +910,30 @@ async fn an_email_change_requested_while_its_session_is_revoked_cannot_confirm()
     let held = h.email_link_store.hold_next_link_write();
     let other = h.another_process();
     let (requested, revoked) = within_deadline(async {
-        tokio::join!(
-            h.session_manager.perform(
+        let requested = h
+            .session_manager
+            .perform(
                 &stolen,
                 DestructiveAction::RequestEmailChange {
                     new_email: "elsewhere@example.net".into(),
                 },
                 None,
                 request_context(),
-            ),
-            async {
-                held.wait().await;
-                let revoked = other
-                    .sessions
-                    .perform(
-                        &own,
-                        DestructiveAction::RevokeAnotherSession { id: stolen.id },
-                        None,
-                        request_context(),
-                    )
-                    .await;
-                held.wait().await;
-                revoked
-            },
-        )
+            )
+            .await;
+        held.wait().await;
+        let revoked = other
+            .sessions
+            .perform(
+                &own,
+                DestructiveAction::RevokeAnotherSession { id: stolen.id },
+                None,
+                request_context(),
+            )
+            .await;
+        held.wait().await;
+        h.drain().await;
+        (requested, revoked)
     })
     .await;
     requested.expect("request finished writing its link");

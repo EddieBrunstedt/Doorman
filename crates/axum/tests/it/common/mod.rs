@@ -107,6 +107,8 @@ pub fn harness_rate_limiting(clock: Arc<dyn Clock>) -> RateLimiting {
             recovery_request_per_ip: None,
             recovery_request_per_email: None,
             recovery_request_per_email_daily: None,
+            email_change_request_per_ip: None,
+            email_change_request_per_user: None,
             ..RateLimits::default()
         },
     }

@@ -79,18 +79,20 @@ impl Link {
                 h.drain().await;
                 Ok(())
             }
-            Link::EmailChange => h
-                .session_manager
-                .perform(
-                    &session_for(h, owner).await,
-                    DestructiveAction::RequestEmailChange {
-                        new_email: "new@example.com".into(),
-                    },
-                    None,
-                    context,
-                )
-                .await
-                .map(drop),
+            Link::EmailChange => {
+                h.session_manager
+                    .perform(
+                        &session_for(h, owner).await,
+                        DestructiveAction::RequestEmailChange {
+                            new_email: "new@example.com".into(),
+                        },
+                        None,
+                        context,
+                    )
+                    .await?;
+                h.drain().await;
+                Ok(())
+            }
         }
     }
 
@@ -285,14 +287,9 @@ async fn no_link_is_issued_to_a_disabled_user() {
         let result = link.request(&h, &owner).await;
 
         assert_eq!(h.email.sent().len(), mail_before, "{link:?}");
-        match refused_issue(link, owner.id) {
-            // Signup and recovery answer a disabled user as they answer anyone, so the response
-            // reveals nothing about them.
-            Some(refusal) => {
-                result.expect("silent ok");
-                assert!(kinds(&h.audit.events()).contains(&refusal), "{link:?}");
-            }
-            None => assert!(matches!(result, Err(Error::UserDisabled)), "{link:?}"),
+        result.expect("silent ok");
+        if let Some(refusal) = refused_issue(link, owner.id) {
+            assert!(kinds(&h.audit.events()).contains(&refusal), "{link:?}");
         }
     }
 }
@@ -329,11 +326,11 @@ async fn a_link_issued_while_its_owner_is_locked_out_does_not_survive() {
                 locked_out_during(&h, held, lock_out, owner.id, link.request(&h, &owner)).await;
 
             let case = format!("{link:?} racing {lock_out:?}");
-            match (refused_issue(link, owner.id), lock_out) {
+            assert!(result.is_ok(), "{case}: got {result:?}");
+            match lock_out {
                 // The owner was active when the link was confirmed, so it was written, and sent,
                 // before the user was deleted.
-                (_, LockOut::DeleteEnabledMidway) => {
-                    assert!(result.is_ok(), "{case}: got {result:?}");
+                LockOut::DeleteEnabledMidway => {
                     assert!(
                         h.email.sent()[mail_before..]
                             .iter()
@@ -341,26 +338,16 @@ async fn a_link_issued_while_its_owner_is_locked_out_does_not_survive() {
                         "{case}: the link is sent"
                     );
                 }
-                // Delete disables the user first, so signup and recovery refuse a deleted user
-                // as a disabled one, as silently.
-                (Some(refusal), _) => {
-                    assert!(result.is_ok(), "{case}: got {result:?}");
-                    assert!(
-                        kinds(&h.audit.events()[audited_before..]).contains(&refusal),
-                        "{case}"
-                    );
+                // Delete disables the user first, so a deleted user is refused as a disabled one.
+                LockOut::Disable | LockOut::Delete => {
+                    if let Some(refusal) = refused_issue(link, owner.id) {
+                        assert!(
+                            kinds(&h.audit.events()[audited_before..]).contains(&refusal),
+                            "{case}"
+                        );
+                    }
+                    assert_eq!(h.email.sent().len(), mail_before, "{case}: nothing is sent");
                 }
-                (None, LockOut::Disable) => assert!(
-                    matches!(result, Err(Error::UserDisabled)),
-                    "{case}: got {result:?}"
-                ),
-                (None, LockOut::Delete) => assert!(
-                    matches!(result, Err(Error::UserNotFound)),
-                    "{case}: got {result:?}"
-                ),
-            }
-            if !matches!(lock_out, LockOut::DeleteEnabledMidway) {
-                assert_eq!(h.email.sent().len(), mail_before, "{case}: nothing is sent");
             }
             assert!(
                 h.email_links.is_empty(),

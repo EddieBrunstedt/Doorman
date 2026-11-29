@@ -642,6 +642,7 @@ async fn every_event_a_session_causes_names_it_and_the_request_not_the_login() {
             acting.is_refused(),
             "{acting:?} gave {outcome:?}",
         );
+        h.drain().await;
 
         let audited = &h.audit.events()[audited_before..];
         assert!(!audited.is_empty(), "{acting:?} audits nothing");

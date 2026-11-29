@@ -15,7 +15,7 @@ use tokio::io::AsyncWriteExt;
 #[cfg(feature = "file-email")]
 use crate::error::EmailError;
 use crate::error::{EmailResult, Error, Result};
-use crate::storage::User;
+use crate::storage::{User, UserId};
 
 // The longest address SMTP can deliver to (RFC 5321's 256-byte path, less its angle brackets).
 pub const MAX_EMAIL_ADDRESS_LEN: usize = 254;
@@ -391,13 +391,29 @@ impl Mailer {
         Self { sender, templates }
     }
 
-    pub(crate) async fn send(
+    async fn send(
         &self,
         to: &str,
         render: impl FnOnce(&dyn EmailTemplates) -> EmailContent,
     ) -> EmailResult<()> {
         let email = render(self.templates.as_ref()).addressed_to(to);
         self.sender.send(email).await
+    }
+
+    pub(crate) async fn send_to_best_effort(
+        &self,
+        user_id: UserId,
+        to: &str,
+        what: &'static str,
+        render: impl FnOnce(&dyn EmailTemplates) -> EmailContent,
+    ) {
+        if let Err(err) = self.send(to, render).await {
+            tracing::warn!(
+                error = %err,
+                %user_id,
+                "{what} email failed (best-effort)"
+            );
+        }
     }
 
     pub(crate) async fn send_best_effort(
@@ -414,13 +430,7 @@ impl Mailer {
             return;
         };
 
-        if let Err(err) = self.send(to, render).await {
-            tracing::warn!(
-                error = %err,
-                user_id = %user.id,
-                "{what} email failed (best-effort)"
-            );
-        }
+        self.send_to_best_effort(user.id, to, what, render).await;
     }
 }
 

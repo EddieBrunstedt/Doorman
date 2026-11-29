@@ -174,6 +174,7 @@ async fn an_email_change_is_requested_and_confirmed() {
         .send()
         .await;
     assert_eq!(request.status, StatusCode::NO_CONTENT);
+    app.drain().await;
 
     let confirm = app
         .post("/auth/user/email/confirm")
