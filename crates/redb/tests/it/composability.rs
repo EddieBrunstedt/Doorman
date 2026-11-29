@@ -8,7 +8,7 @@ use doorman_core::storage::{
 };
 use doorman_redb::{RedbStorage, write_session};
 use jiff::{SignedDuration, Timestamp};
-use redb::{Database, ReadableDatabase as _, TableDefinition};
+use redb::{Database, ReadableDatabase as _, ReadableTable as _, TableDefinition};
 
 const AUDIT: TableDefinition<&str, &str> = TableDefinition::new("audit_outbox");
 
