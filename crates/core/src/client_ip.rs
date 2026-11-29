@@ -1,5 +1,5 @@
 use std::fmt;
-use std::net::{AddrParseError, IpAddr};
+use std::net::{AddrParseError, IpAddr, Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,34 @@ impl ClientIp {
 
     pub fn addr(self) -> IpAddr {
         self.0
+    }
+
+    // Every IPv6 client typically controls at least a /64, so keying per-IP rate limits on the full
+    // address lets it rotate the low 64 bits for a fresh bucket. Because `ClientIp::new`
+    // canonicalises IPv4-mapped IPv6 addresses to `IpAddr::V4` first, those stay per-address here.
+    pub(crate) fn rate_limit_network(self) -> ClientNetwork {
+        match self.0 {
+            IpAddr::V4(addr) => ClientNetwork::V4(addr),
+            IpAddr::V6(addr) => {
+                let [a, b, c, d, ..] = addr.segments();
+                ClientNetwork::V6Prefix64(Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0))
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ClientNetwork {
+    V4(Ipv4Addr),
+    V6Prefix64(Ipv6Addr),
+}
+
+impl fmt::Display for ClientNetwork {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::V4(addr) => addr.fmt(f),
+            Self::V6Prefix64(network) => write!(f, "{network}/64"),
+        }
     }
 }
 
@@ -73,5 +101,43 @@ mod tests {
         assert_eq!(json, "\"2001:db8::1\"");
         assert_eq!(serde_json::from_str::<ClientIp>(&json).expect("parse"), ip);
         assert!(serde_json::from_str::<ClientIp>("\"not an ip\"").is_err());
+    }
+
+    #[test]
+    fn ipv4_and_mapped_ipv4_stay_per_address_in_rate_limits() {
+        let a: ClientIp = "192.0.2.1".parse().expect("ip");
+        let b: ClientIp = "192.0.2.2".parse().expect("ip");
+        let mapped_a: ClientIp = "::ffff:192.0.2.1".parse().expect("ip");
+        let mapped_b: ClientIp = "::ffff:192.0.2.2".parse().expect("ip");
+
+        assert_eq!(a.rate_limit_network().to_string(), "192.0.2.1");
+        assert_eq!(a.rate_limit_network(), mapped_a.rate_limit_network());
+        assert_ne!(a.rate_limit_network(), b.rate_limit_network());
+        assert_ne!(mapped_a.rate_limit_network(), mapped_b.rate_limit_network());
+    }
+
+    #[test]
+    fn ipv6_rate_limit_network_groups_by_slash_64() {
+        let base: ClientIp = "2001:0db8:abcd:1234::".parse().expect("ip");
+        let first: ClientIp = "2001:0db8:abcd:1234::1".parse().expect("ip");
+        let last: ClientIp = "2001:db8:abcd:1234:ffff:ffff:ffff:ffff"
+            .parse()
+            .expect("ip");
+        let neighbour: ClientIp = "2001:db8:abcd:1235::1".parse().expect("ip");
+        let loopback: ClientIp = "::1".parse().expect("ip");
+
+        assert_eq!(
+            first.rate_limit_network().to_string(),
+            "2001:db8:abcd:1234::/64"
+        );
+        assert_eq!(base.rate_limit_network(), first.rate_limit_network());
+        assert_eq!(first.rate_limit_network(), last.rate_limit_network());
+        assert_ne!(first.rate_limit_network(), neighbour.rate_limit_network());
+        assert_eq!(
+            neighbour.rate_limit_network().to_string(),
+            "2001:db8:abcd:1235::/64"
+        );
+        assert_eq!(loopback.rate_limit_network().to_string(), "::/64");
+        assert_eq!(first.to_string(), "2001:db8:abcd:1234::1");
     }
 }

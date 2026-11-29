@@ -208,6 +208,15 @@ async fn trusted_extension_overrides_socket_and_canonicalizes_ipv6_buckets() {
         )
         .await
         .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        send(
+            &app,
+            request(START, Some("10.0.0.1:1234"), Some("2001:db8:0:1::1"))
+        )
+        .await
+        .status(),
         StatusCode::OK
     );
     assert_eq!(

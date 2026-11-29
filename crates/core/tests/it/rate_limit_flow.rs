@@ -1,3 +1,4 @@
+use std::net::Ipv6Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -6,13 +7,15 @@ use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use doorman_core::audit::{Actor, AuditEventKind};
+use doorman_core::client_ip::ClientIp;
 use doorman_core::destructive::DestructiveAction;
 use doorman_core::error::{Error, StorageError, StorageResult};
+use doorman_core::memory::InMemoryRateLimiter;
 use doorman_core::rate_limit::{
     RateLimit, RateLimitDecision, RateLimitKey, RateLimitPolicy, RateLimiter, RateLimiting,
     RateLimits,
 };
-use doorman_core::session::{RequestTransport, ResolvedSession};
+use doorman_core::session::{RequestTransport, ResolvedSession, SessionContext};
 use doorman_core::storage::{SessionId, UserId};
 use doorman_test_support::{CLIENT_IP, request_context};
 use webauthn_rs_proto::PublicKeyCredential;
@@ -104,32 +107,19 @@ enum Prepared {
 }
 
 impl Prepared {
-    async fn run(self, h: &Harness) -> Result<(), Error> {
+    async fn run(self, h: &Harness, context: SessionContext) -> Result<(), Error> {
         match self {
-            Self::LoginStart => h
-                .passkey
-                .start_authentication(request_context())
-                .await
-                .map(drop),
+            Self::LoginStart => h.passkey.start_authentication(context).await.map(drop),
             Self::LoginFinish {
                 challenge_id,
                 assertion,
             } => h
                 .passkey
-                .finish_authentication(
-                    &challenge_id,
-                    &assertion,
-                    RequestTransport::Cookie,
-                    request_context(),
-                )
+                .finish_authentication(&challenge_id, &assertion, RequestTransport::Cookie, context)
                 .await
                 .map(drop),
-            Self::SignupRequest => {
-                h.signup
-                    .request_signup(EMAIL, None, request_context())
-                    .await
-            }
-            Self::RecoveryRequest => h.recovery.request_recovery(EMAIL, request_context()).await,
+            Self::SignupRequest => h.signup.request_signup(EMAIL, None, context).await,
+            Self::RecoveryRequest => h.recovery.request_recovery(EMAIL, context).await,
             Self::EmailChangeRequest { session, .. } => h
                 .session_manager
                 .perform(
@@ -138,7 +128,7 @@ impl Prepared {
                         new_email: "new@example.com".into(),
                     },
                     None,
-                    request_context(),
+                    context,
                 )
                 .await
                 .map(drop),
@@ -186,8 +176,7 @@ impl Step {
         }
     }
 
-    fn charges(self, subject: &str) -> Vec<(RateLimit, String)> {
-        let ip = CLIENT_IP;
+    fn charges(self, ip: &str, subject: &str) -> Vec<(RateLimit, String)> {
         match self {
             Self::LoginStart => vec![(
                 RateLimit::LoginStartPerIp,
@@ -263,6 +252,16 @@ struct Outcome {
 }
 
 async fn take(step: Step, limiter: Recording, limits: RateLimits) -> Outcome {
+    take_from(step, limiter, limits, request_context(), CLIENT_IP).await
+}
+
+async fn take_from(
+    step: Step,
+    limiter: Recording,
+    limits: RateLimits,
+    context: SessionContext,
+    expected_ip_key: &str,
+) -> Outcome {
     let limiter = Arc::new(limiter);
     let h = Harness::builder()
         .rate_limiting(RateLimiting::Enforced {
@@ -284,14 +283,14 @@ async fn take(step: Step, limiter: Recording, limits: RateLimits) -> Outcome {
     let mail_before = h.email.sent().len();
     limiter.arm();
 
-    let result = prepared.run(&h).await;
+    let result = prepared.run(&h, context).await;
     h.drain().await;
 
     let events = h.audit.events();
     let new_events = &events[audited_before..];
     Outcome {
         result,
-        charges: step.charges(&subject),
+        charges: step.charges(expected_ip_key, &subject),
         charged: limiter.charged(),
         audited: kinds(new_events),
         actors: new_events.iter().map(|e| e.actor.clone()).collect(),
@@ -320,7 +319,7 @@ async fn every_step_charges_its_rate_limits_in_order() {
 #[tokio::test]
 async fn a_hit_rate_limit_refuses_the_step_audits_it_and_charges_nothing_after_it() {
     for step in Step::ALL {
-        for hit in 0..step.charges("").len() {
+        for hit in 0..step.charges(CLIENT_IP, "").len() {
             let outcome = take(step, Recording::limiting(hit), every_limit_on()).await;
 
             let (limit, _) = &outcome.charges[hit];
@@ -384,4 +383,76 @@ async fn a_failing_limiter_refuses_the_step_without_auditing_a_rate_limit() {
         );
         assert!(!audits_a_rate_limit(&outcome.audited), "{step:?}");
     }
+}
+
+fn actor_ip(actor: &Actor) -> Option<ClientIp> {
+    match actor {
+        Actor::Session { ip, .. } | Actor::Subject { ip, .. } => Some(*ip),
+        Actor::Operator(_) => None,
+    }
+}
+
+#[tokio::test]
+async fn every_step_charges_ipv6_per_ip_limits_by_slash_64_while_auditing_the_full_address() {
+    let full_ip: ClientIp = "2001:db8:abcd:1234::cafe".parse().expect("ipv6");
+    let expected_network = "2001:db8:abcd:1234::/64";
+
+    for step in Step::ALL {
+        let outcome = take_from(
+            step,
+            Recording::limiting(0),
+            every_limit_on(),
+            SessionContext::new(full_ip, None),
+            expected_network,
+        )
+        .await;
+
+        let (_, expected_key) = &outcome.charges[0];
+        assert_eq!(
+            outcome.charged,
+            std::slice::from_ref(expected_key),
+            "{step:?}"
+        );
+        assert_eq!(
+            actor_ip(&outcome.actors[0]),
+            Some(full_ip),
+            "{step:?}: audit event keeps the full IPv6 address",
+        );
+    }
+}
+
+#[tokio::test]
+async fn one_ipv6_network_is_one_client_to_a_per_ip_limit() {
+    let clock = Arc::new(doorman_test_support::MockClock::new(
+        chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("timestamp"),
+    ));
+    let limiter = Arc::new(InMemoryRateLimiter::new(clock));
+    let h = Harness::builder()
+        .rate_limiting(RateLimiting::enforced(limiter))
+        .build();
+    let per_ip = RateLimits::default()
+        .login_start_per_ip
+        .expect("on by default")
+        .max_attempts;
+
+    let mut allowed = 0;
+    let mut refused = 0;
+    for host in 0..u128::from(per_ip) + 20 {
+        let ip = Ipv6Addr::from(0x2001_0db8_0000_0000_0000_0000_0000_0000_u128 + host);
+        let ctx = SessionContext::new(ClientIp::new(ip.into()), None);
+        match h.passkey.start_authentication(ctx).await {
+            Ok(_) => allowed += 1,
+            Err(Error::RateLimited { .. }) => refused += 1,
+            Err(err) => panic!("unexpected error: {err:?}"),
+        }
+    }
+
+    assert_eq!(allowed, per_ip);
+    assert_eq!(refused, 20);
+
+    let neighbour = SessionContext::new("2001:db8:0:1::1".parse().expect("ipv6"), None);
+    h.passkey
+        .start_authentication(neighbour)
+        .await
+        .expect("a neighbouring /64 has its own bucket");
 }

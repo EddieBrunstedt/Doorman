@@ -213,7 +213,7 @@ pub(crate) enum Attempt<'a> {
 impl Attempt<'_> {
     // In the order they're charged: an attempt refused by one limit isn't charged to the next.
     fn charges(&self, context: &SessionContext) -> Vec<(RateLimit, RateLimitKey)> {
-        let ip = context.ip().to_string();
+        let ip = context.ip().rate_limit_network().to_string();
         match self {
             Self::LoginStart => vec![RateLimit::LoginStartPerIp.charging(&ip)],
             Self::LoginFinish { passkey } => vec![
