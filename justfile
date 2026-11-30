@@ -86,14 +86,16 @@ doc:
 # pairwise (two adapters, or one adapter + a transport), and every pair is
 # covered at depth 2 (66 combos) — a triple breaking when all its pairs build is
 # vanishingly unlikely. doorman-sqlx has only three driver features, so it gets
-# the full powerset for free.
+# the full powerset for free, less the build with no driver: that build compiles
+# to an empty crate, which nobody can use and which only warns that its
+# dependencies are unused.
 #
 # It builds into its own target directory, so `verify` can run it beside the
 # test suite without either waiting on the other's build lock.
 check-features $CARGO_TERM_PROGRESS_WHEN="auto":
     CARGO_TARGET_DIR={{ features_target }} cargo check --workspace --locked
     CARGO_TARGET_DIR={{ features_target }} cargo hack check -p doorman --feature-powerset --depth 2 --locked
-    CARGO_TARGET_DIR={{ features_target }} cargo hack check -p doorman-sqlx --feature-powerset --locked
+    CARGO_TARGET_DIR={{ features_target }} cargo hack check -p doorman-sqlx --feature-powerset --at-least-one-of sqlite,postgres,mysql --locked
 
 features_target := env("CARGO_TARGET_DIR", "target") / "check-features"
 
