@@ -164,7 +164,7 @@ async fn operator_delete_cascades_all_stores() {
             DestructiveAction::RequestEmailChange {
                 new_email: "elsewhere@example.com".into(),
             },
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await
@@ -173,7 +173,7 @@ async fn operator_delete_cascades_all_stores() {
     let email_change_token = last_email_change_token(&h);
     let (challenge_id, _) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("start a pending registration");
 

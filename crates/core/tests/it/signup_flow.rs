@@ -803,7 +803,7 @@ async fn a_signup_nobody_finishes_leaves_no_user_behind() {
                 DestructiveAction::RequestEmailChange {
                     new_email: target.into(),
                 },
-                None,
+                Some(h.proof(&session).await),
                 request_context(),
             )
             .await
@@ -934,7 +934,7 @@ async fn signup_link_and_challenge_are_refused_once_another_user_claims_the_addr
             DestructiveAction::RequestEmailChange {
                 new_email: "claimed@example.com".into(),
             },
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await

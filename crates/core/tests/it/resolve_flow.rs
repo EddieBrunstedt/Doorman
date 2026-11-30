@@ -229,7 +229,7 @@ async fn the_user_read_is_fresh_in_every_process() {
             DestructiveAction::RequestEmailChange {
                 new_email: "new@example.com".into(),
             },
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await
@@ -259,7 +259,7 @@ async fn a_security_notice_goes_to_the_address_changed_in_another_process() {
             DestructiveAction::RequestEmailChange {
                 new_email: "new@example.com".into(),
             },
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await
@@ -275,7 +275,7 @@ async fn a_security_notice_goes_to_the_address_changed_in_another_process() {
         .perform(
             &session,
             DestructiveAction::RevokeOtherSessions,
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await

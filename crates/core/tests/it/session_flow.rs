@@ -4,7 +4,7 @@ use std::time::Duration;
 use doorman_core::audit::{Actor, AuditEventKind};
 use doorman_core::destructive::{CurrentSession, DestructiveAction};
 use doorman_core::error::Error;
-use doorman_core::reauth::{ReauthAction, ReauthPolicy, ReauthProof};
+use doorman_core::reauth::ReauthProof;
 use doorman_core::session::{
     IssuedSession, RequestTransport, ResolvedSession, SessionConfig, SessionContext, SessionExpiry,
     hash_token,
@@ -159,6 +159,7 @@ impl SessionWrite {
         let sessions = &h.session_manager;
         match self {
             Self::StartPasskeyRegistration => sessions
+                // The gate rereads the session before it asks for a proof.
                 .start_passkey_registration(session, None, request_context())
                 .await
                 .map(drop),
@@ -227,7 +228,11 @@ async fn a_session_that_ended_after_it_was_resolved_writes_nothing() {
             let session = alice.session.session.clone();
             let pending = h
                 .session_manager
-                .start_passkey_registration(&session, None, request_context())
+                .start_passkey_registration(
+                    &session,
+                    Some(h.proof(&session).await),
+                    request_context(),
+                )
                 .await
                 .expect("start while live");
             end.apply(&h, &session).await;
@@ -364,7 +369,7 @@ async fn revoke_others_keeps_only_the_acting_session_audits_and_notifies() {
         .perform(
             current,
             DestructiveAction::RevokeOtherSessions,
-            None,
+            Some(h.proof(current).await),
             request_context(),
         )
         .await
@@ -445,9 +450,7 @@ async fn every_event_a_session_causes_names_it_and_the_request_not_the_login() {
     let login = SessionContext::new("198.51.100.1".parse().expect("ip"), Some("login"));
     let request = SessionContext::new("203.0.113.9".parse().expect("ip"), Some("request"));
     for acting in ActingRequest::ALL {
-        let h = Harness::builder()
-            .reauth_policy(ReauthPolicy::required_for([ReauthAction::RemovePasskey]))
-            .build();
+        let h = Harness::fresh();
         let mut alice = logged_in_user_from(&h, "alice@example.com", login.clone()).await;
         let other = log_in(
             &h,
@@ -469,21 +472,28 @@ async fn every_event_a_session_causes_names_it_and_the_request_not_the_login() {
         };
         let outcome = match acting {
             ActingRequest::LogOut => h.session_manager.log_out(current, request.clone()).await,
-            ActingRequest::RevokeAnotherSession => perform(
-                DestructiveAction::RevokeAnotherSession {
-                    id: other.session.id,
-                },
-                None,
-            )
-            .await
-            .map(drop),
+            ActingRequest::RevokeAnotherSession => {
+                let proof = reauth_proof(&h, current, &mut alice.authenticator).await;
+                perform(
+                    DestructiveAction::RevokeAnotherSession {
+                        id: other.session.id,
+                    },
+                    Some(proof),
+                )
+                .await
+                .map(drop)
+            }
             ActingRequest::RevokeOtherSessions => {
-                perform(DestructiveAction::RevokeOtherSessions, None)
+                let proof = reauth_proof(&h, current, &mut alice.authenticator).await;
+                perform(DestructiveAction::RevokeOtherSessions, Some(proof))
                     .await
                     .map(drop)
             }
             ActingRequest::DeleteUser => {
-                perform(DestructiveAction::DeleteUser, None).await.map(drop)
+                let proof = reauth_proof(&h, current, &mut alice.authenticator).await;
+                perform(DestructiveAction::DeleteUser, Some(proof))
+                    .await
+                    .map(drop)
             }
             ActingRequest::RemovePasskeyWithProof => {
                 let proof = reauth_proof(&h, current, &mut alice.authenticator).await;
@@ -493,14 +503,17 @@ async fn every_event_a_session_causes_names_it_and_the_request_not_the_login() {
                 let proof = reauth_proof(&h, &other.session, &mut alice.authenticator).await;
                 perform(remove_spare(), Some(proof)).await.map(drop)
             }
-            ActingRequest::RequestEmailChange => perform(
-                DestructiveAction::RequestEmailChange {
-                    new_email: "alice@example.org".into(),
-                },
-                None,
-            )
-            .await
-            .map(drop),
+            ActingRequest::RequestEmailChange => {
+                let proof = reauth_proof(&h, current, &mut alice.authenticator).await;
+                perform(
+                    DestructiveAction::RequestEmailChange {
+                        new_email: "alice@example.org".into(),
+                    },
+                    Some(proof),
+                )
+                .await
+                .map(drop)
+            }
             ActingRequest::AddPasskey => {
                 let proof = reauth_proof(&h, current, &mut alice.authenticator).await;
                 let (challenge_id, ccr) = h
@@ -667,7 +680,7 @@ async fn a_destructive_action_reports_whether_it_ended_the_acting_session() {
             .perform(
                 current,
                 action(&alice, &other, &other_passkey.credential_id),
-                None,
+                Some(h.proof(current).await),
                 request_context(),
             )
             .await
@@ -696,7 +709,7 @@ async fn revoking_another_session_audits_and_sends_a_notice() {
             DestructiveAction::RevokeAnotherSession {
                 id: other.session.id,
             },
-            None,
+            Some(h.proof(current).await),
             request_context(),
         )
         .await
@@ -727,7 +740,7 @@ async fn revoke_hides_another_users_session() {
             DestructiveAction::RevokeAnotherSession {
                 id: bob.session.session.id,
             },
-            None,
+            Some(h.proof(&alice.session.session).await),
             request_context(),
         )
         .await

@@ -9,7 +9,6 @@ use doorman_core::lifetime::{Lifetime, LifetimeError};
 use doorman_core::memory::InMemoryStorage;
 use doorman_core::passkey::PasskeyConfig;
 use doorman_core::rate_limit::RateLimiting;
-use doorman_core::reauth::ReauthPolicy;
 use doorman_core::relying_party::{RelyingParty, RelyingPartyError};
 use doorman_core::session::{IdleTimeout, IdleTimeoutError, SessionExpiry, SessionExpiryError};
 use doorman_test_support::{CapturingEmailSender, lifetime, relying_party, request_context};
@@ -33,7 +32,6 @@ fn required() -> AuthCoreRequired {
         email_sender: Arc::new(CapturingEmailSender::new()),
         audit_sink: Arc::new(NoopAuditSink),
         passkey: passkey_config(),
-        reauthentication: ReauthPolicy::disabled(),
         rate_limiting: RateLimiting::Disabled,
         links: LinkTemplates {
             signup: link_template("https://app.test/signup?token={token}"),

@@ -12,7 +12,8 @@ use doorman_test_support::{lifetime, request_context};
 use crate::common::{
     Harness, NeverDelivers, SIGNUP_URL, USER_URL, assert_last_redemption_unknown, authenticator,
     kinds, last_email_change_token, logged_in_user, make_user, operator, passkey_count,
-    provision_user, session_count, session_for, token_from_email, within_deadline,
+    provision_user, register_passkey, session_count, session_for, token_from_email,
+    within_deadline,
 };
 
 #[tokio::test]
@@ -28,7 +29,7 @@ async fn email_change_happy_path() {
             DestructiveAction::RequestEmailChange {
                 new_email: "New@Example.com".into(),
             },
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await
@@ -135,7 +136,7 @@ async fn the_old_address_hears_of_an_email_change_even_when_its_link_fails_to_se
             DestructiveAction::RequestEmailChange {
                 new_email: "new@example.com".into(),
             },
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await
@@ -175,7 +176,7 @@ async fn email_change_confirm_refuses_address_claimed_since_request() {
             DestructiveAction::RequestEmailChange {
                 new_email: "wanted@example.com".into(),
             },
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await
@@ -210,7 +211,7 @@ async fn signup_finish_losing_the_race_to_an_email_change_is_refused() {
             DestructiveAction::RequestEmailChange {
                 new_email: "wanted@example.com".into(),
             },
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await
@@ -293,7 +294,7 @@ async fn an_email_change_request_does_not_say_whether_an_address_has_a_user() {
             DestructiveAction::RequestEmailChange {
                 new_email: "mallory-alt@example.com".into(),
             },
-            None,
+            Some(h.proof(&attacker.session.session).await),
             request_context(),
         )
         .await
@@ -301,15 +302,17 @@ async fn an_email_change_request_does_not_say_whether_an_address_has_a_user() {
     h.drain().await;
     let prior_link = last_email_change_token(&h);
 
-    let ask = |new_email: &str| {
-        h.session_manager.perform(
-            &attacker.session.session,
-            DestructiveAction::RequestEmailChange {
-                new_email: new_email.to_owned(),
-            },
-            None,
-            request_context(),
-        )
+    let ask = async |new_email: &str| {
+        h.session_manager
+            .perform(
+                &attacker.session.session,
+                DestructiveAction::RequestEmailChange {
+                    new_email: new_email.to_owned(),
+                },
+                Some(h.proof(&attacker.session.session).await),
+                request_context(),
+            )
+            .await
     };
 
     let mail_before_taken = h.email.sent().len();
@@ -372,27 +375,25 @@ async fn an_email_change_request_answers_as_fast_for_a_free_address_as_for_a_tak
         .email_sender(Arc::new(NeverDelivers))
         .build();
     let user = make_user(&h, "mallory@example.com").await;
+    register_passkey(&h, user.id, &mut authenticator(), None).await;
     let session = session_for(&h, &user).await;
     make_user(&h, "alice@example.com").await;
 
-    let answered = |email: &'static str| {
-        let sessions = h.session_manager.clone();
-        let session = session.clone();
-        async move {
-            tokio::time::timeout(
-                Duration::from_millis(500),
-                sessions.perform(
-                    &session,
-                    DestructiveAction::RequestEmailChange {
-                        new_email: email.to_owned(),
-                    },
-                    None,
-                    request_context(),
-                ),
-            )
-            .await
-            .is_ok()
-        }
+    let answered = async |email: &'static str| {
+        let proof = h.proof(&session).await;
+        tokio::time::timeout(
+            Duration::from_millis(500),
+            h.session_manager.perform(
+                &session,
+                DestructiveAction::RequestEmailChange {
+                    new_email: email.to_owned(),
+                },
+                Some(proof),
+                request_context(),
+            ),
+        )
+        .await
+        .is_ok()
     };
 
     assert!(answered("alice@example.com").await);
@@ -413,7 +414,7 @@ async fn confirm_refused_for_disabled_user() {
             DestructiveAction::RequestEmailChange {
                 new_email: "new@example.com".into(),
             },
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await
@@ -468,7 +469,7 @@ async fn delete_user_cascades_all_stores() {
             DestructiveAction::RequestEmailChange {
                 new_email: "elsewhere@example.com".into(),
             },
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await
@@ -477,7 +478,7 @@ async fn delete_user_cascades_all_stores() {
     let email_change_token = last_email_change_token(&h);
     let (challenge_id, _) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("start a pending registration");
 
@@ -492,7 +493,7 @@ async fn delete_user_cascades_all_stores() {
         .perform(
             &session,
             DestructiveAction::DeleteUser,
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await
@@ -542,7 +543,7 @@ async fn registration_challenge_outliving_its_user_is_refused() {
     let session = session_for(&h, &user).await;
     let (challenge_id, options) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("start a pending registration");
     // Leaves the challenge behind, as a registration started while the delete runs can.
@@ -619,7 +620,7 @@ async fn ending_a_session_cancels_the_email_change_it_asked_for() {
                 DestructiveAction::RequestEmailChange {
                     new_email: "elsewhere@example.net".into(),
                 },
-                None,
+                Some(h.proof(&stolen).await),
                 request_context(),
             )
             .await
@@ -633,7 +634,7 @@ async fn ending_a_session_cancels_the_email_change_it_asked_for() {
                     .perform(
                         &own,
                         DestructiveAction::RevokeAnotherSession { id: stolen.id },
-                        None,
+                        Some(h.proof(&own).await),
                         request_context(),
                     )
                     .await
@@ -644,7 +645,7 @@ async fn ending_a_session_cancels_the_email_change_it_asked_for() {
                     .perform(
                         &own,
                         DestructiveAction::RevokeOtherSessions,
-                        None,
+                        Some(h.proof(&own).await),
                         request_context(),
                     )
                     .await
@@ -663,7 +664,7 @@ async fn ending_a_session_cancels_the_email_change_it_asked_for() {
                         DestructiveAction::RemovePasskey {
                             credential_id: victim.credential_id.clone(),
                         },
-                        None,
+                        Some(h.proof(&own).await),
                         request_context(),
                     )
                     .await
@@ -737,7 +738,7 @@ async fn revoking_another_session_leaves_the_requesting_sessions_email_change_li
             DestructiveAction::RequestEmailChange {
                 new_email: "alice-new@example.com".into(),
             },
-            None,
+            Some(h.proof(&own).await),
             request_context(),
         )
         .await
@@ -749,7 +750,7 @@ async fn revoking_another_session_leaves_the_requesting_sessions_email_change_li
         .perform(
             &own,
             DestructiveAction::RevokeAnotherSession { id: stale.id },
-            None,
+            Some(h.proof(&own).await),
             request_context(),
         )
         .await
@@ -785,7 +786,7 @@ async fn an_email_change_requested_while_its_session_is_revoked_cannot_confirm()
                 DestructiveAction::RequestEmailChange {
                     new_email: "elsewhere@example.net".into(),
                 },
-                None,
+                Some(h.proof(&stolen).await),
                 request_context(),
             )
             .await;
@@ -795,7 +796,7 @@ async fn an_email_change_requested_while_its_session_is_revoked_cannot_confirm()
             .perform(
                 &own,
                 DestructiveAction::RevokeAnotherSession { id: stolen.id },
-                None,
+                Some(h.proof(&own).await),
                 request_context(),
             )
             .await;
@@ -834,7 +835,7 @@ async fn a_later_email_change_request_invalidates_the_prior_link() {
             DestructiveAction::RequestEmailChange {
                 new_email: "typo@example.com".into(),
             },
-            None,
+            Some(h.proof(&alice.session.session).await),
             request_context(),
         )
         .await
@@ -848,7 +849,7 @@ async fn a_later_email_change_request_invalidates_the_prior_link() {
             DestructiveAction::RequestEmailChange {
                 new_email: "correct@example.com".into(),
             },
-            None,
+            Some(h.proof(&alice.session.session).await),
             request_context(),
         )
         .await

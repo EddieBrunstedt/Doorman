@@ -34,7 +34,6 @@ fn router(limits: RateLimits) -> (Router, Arc<MockClock>, Arc<InMemoryAuditSink>
         email_sender: Arc::new(CapturingEmailSender::new()),
         audit_sink: audit.clone(),
         passkey,
-        reauthentication: ReauthPolicy::disabled(),
         rate_limiting: RateLimiting::Enforced {
             limiter: Arc::new(InMemoryRateLimiter::new(clock.clone())),
             limits,

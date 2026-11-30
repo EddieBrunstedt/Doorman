@@ -1,3 +1,5 @@
+use std::sync::{Arc, Mutex};
+
 use url::Url;
 use webauthn_authenticator_rs::WebauthnAuthenticator;
 use webauthn_authenticator_rs::softpasskey::SoftPasskey;
@@ -15,23 +17,27 @@ struct DiscoverableCredential {
 // SoftPasskey cannot hold discoverable credentials, so this remembers each
 // passkey it registers and answers a discoverable login the way a resident
 // authenticator would: by picking the passkey and returning its user handle.
+// A clone is the same authenticator, so a harness can keep one to re-authenticate with.
+#[derive(Clone)]
 pub struct ResidentAuthenticator {
-    inner: SoftPasskey,
+    inner: Arc<Mutex<SoftPasskey>>,
     origin: Url,
-    discoverable_credentials: Vec<DiscoverableCredential>,
+    discoverable_credentials: Arc<Mutex<Vec<DiscoverableCredential>>>,
 }
 
 impl ResidentAuthenticator {
     pub fn new(origin: &Url) -> Self {
         Self {
-            inner: SoftPasskey::new(true),
+            inner: Arc::new(Mutex::new(SoftPasskey::new(true))),
             origin: origin.clone(),
-            discoverable_credentials: Vec::new(),
+            discoverable_credentials: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
     pub fn credential_ids(&self) -> Vec<Vec<u8>> {
         self.discoverable_credentials
+            .lock()
+            .expect("authenticator lock")
             .iter()
             .map(|c| c.credential_id.clone())
             .collect()
@@ -55,12 +61,17 @@ impl ResidentAuthenticator {
 
         let response = self
             .inner
+            .lock()
+            .expect("authenticator lock")
             .do_registration(self.origin.clone(), compatible)
             .expect("authenticator register");
-        self.discoverable_credentials.push(DiscoverableCredential {
-            credential_id: response.raw_id.clone(),
-            user_handle,
-        });
+        self.discoverable_credentials
+            .lock()
+            .expect("authenticator lock")
+            .push(DiscoverableCredential {
+                credential_id: response.raw_id.clone(),
+                user_handle,
+            });
         response
     }
 
@@ -89,6 +100,8 @@ impl ResidentAuthenticator {
             "re-auth challenge must be allow-list scoped"
         );
         self.inner
+            .lock()
+            .expect("authenticator lock")
             .do_authentication(self.origin.clone(), challenge)
             .expect("authenticator auth")
     }
@@ -102,6 +115,8 @@ impl ResidentAuthenticator {
         assert_discoverable_request_options(&challenge);
         let resident = self
             .discoverable_credentials
+            .lock()
+            .expect("authenticator lock")
             .iter()
             .find(|c| c.credential_id == credential_id)
             .cloned()
@@ -115,6 +130,8 @@ impl ResidentAuthenticator {
         }];
         let mut assertion = self
             .inner
+            .lock()
+            .expect("authenticator lock")
             .do_authentication(self.origin.clone(), compatible)
             .expect("authenticator auth");
         assertion.response.user_handle = include_user_handle.then_some(resident.user_handle);

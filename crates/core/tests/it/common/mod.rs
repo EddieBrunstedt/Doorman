@@ -20,7 +20,7 @@ use doorman_core::memory::{
 use doorman_core::operator::OperatorManager;
 use doorman_core::passkey::{PasskeyConfig, PasskeyManager};
 use doorman_core::rate_limit::RateLimiting;
-use doorman_core::reauth::ReauthPolicy;
+use doorman_core::reauth::ReauthProof;
 use doorman_core::recovery::RecoveryManager;
 use doorman_core::session::hash_token;
 use doorman_core::session::{
@@ -511,6 +511,9 @@ pub struct Harness {
     pub email: Arc<CapturingEmailSender>,
     pub clock: Arc<MockClock>,
     session_config: SessionConfig,
+    // Every authenticator a fixture registered a passkey with, so `proof` can re-authenticate as
+    // any user that holds one.
+    authenticators: Arc<Mutex<Vec<ResidentAuthenticator>>>,
 }
 
 impl Harness {
@@ -531,18 +534,90 @@ impl Harness {
     }
 
     pub fn another_process_with(&self, session_config: SessionConfig) -> AuthCore {
+        self.core_over_storage(
+            self.email.clone() as Arc<dyn EmailSender>,
+            self.audit.clone() as Arc<dyn AuditSink>,
+            session_config,
+        )
+    }
+
+    // A core over the same stores whose emails and audit events go nowhere, so a fixture leaves
+    // nothing a test would count.
+    fn scratch_process(&self) -> (AuthCore, Arc<CapturingEmailSender>) {
+        let email = Arc::new(CapturingEmailSender::new());
+        let core = self.core_over_storage(
+            email.clone() as Arc<dyn EmailSender>,
+            Arc::new(InMemoryAuditSink::new()) as Arc<dyn AuditSink>,
+            self.session_config.clone(),
+        );
+        (core, email)
+    }
+
+    fn core_over_storage(
+        &self,
+        email_sender: Arc<dyn EmailSender>,
+        audit_sink: Arc<dyn AuditSink>,
+        session_config: SessionConfig,
+    ) -> AuthCore {
         AuthCore::builder(AuthCoreRequired {
             storage: self.storage.clone(),
-            email_sender: self.email.clone() as Arc<dyn EmailSender>,
-            audit_sink: self.audit.clone() as Arc<dyn AuditSink>,
+            email_sender,
+            audit_sink,
             passkey: passkey_config(),
-            reauthentication: ReauthPolicy::disabled(),
             rate_limiting: RateLimiting::Disabled,
             links: link_templates(),
         })
         .clock(self.clock.clone() as Arc<dyn Clock>)
         .session(session_config)
         .build()
+    }
+
+    pub fn remember(&self, authenticator: &ResidentAuthenticator) {
+        self.authenticators
+            .lock()
+            .expect("authenticators lock")
+            .push(authenticator.clone());
+    }
+
+    async fn authenticator_for(&self, user_id: UserId) -> Option<ResidentAuthenticator> {
+        let held: Vec<Vec<u8>> = self
+            .passkeys
+            .list_passkeys_for_user(user_id)
+            .await
+            .expect("list passkeys")
+            .into_iter()
+            .map(|passkey| passkey.credential_id)
+            .collect();
+        self.authenticators
+            .lock()
+            .expect("authenticators lock")
+            .iter()
+            .find(|wa| wa.credential_ids().iter().any(|id| held.contains(id)))
+            .cloned()
+    }
+
+    // A re-authentication for the session, signed with a passkey its user holds.
+    pub async fn proof(&self, session: &ResolvedSession) -> ReauthProof {
+        proof_from(&self.session_manager, self, session).await
+    }
+}
+
+async fn proof_from(
+    sessions: &SessionManager,
+    h: &Harness,
+    session: &ResolvedSession,
+) -> ReauthProof {
+    let mut wa = h
+        .authenticator_for(session.user_id)
+        .await
+        .expect("a fixture registered one of the user's passkeys");
+    let (challenge_id, options) = sessions
+        .start_reauth(session, request_context())
+        .await
+        .expect("start reauth");
+    ReauthProof {
+        challenge_id,
+        assertion: wa.do_scoped_authentication(options),
     }
 }
 
@@ -562,7 +637,6 @@ pub struct HarnessBuilder {
     rate_limiting: RateLimiting,
     email_sender: Option<Arc<dyn EmailSender>>,
     email_templates: Arc<dyn EmailTemplates>,
-    reauth_policy: ReauthPolicy,
 }
 
 impl HarnessBuilder {
@@ -577,17 +651,11 @@ impl HarnessBuilder {
             rate_limiting: RateLimiting::Disabled,
             email_sender: None,
             email_templates: Arc::new(DefaultEmailTemplates),
-            reauth_policy: ReauthPolicy::disabled(),
         }
     }
 
     pub fn email_sender(mut self, sender: Arc<dyn EmailSender>) -> Self {
         self.email_sender = Some(sender);
-        self
-    }
-
-    pub fn reauth_policy(mut self, policy: ReauthPolicy) -> Self {
-        self.reauth_policy = policy;
         self
     }
 
@@ -675,7 +743,6 @@ impl HarnessBuilder {
             email_sender,
             audit_sink: audit.clone() as Arc<dyn AuditSink>,
             passkey: self.passkey,
-            reauthentication: self.reauth_policy,
             rate_limiting: self.rate_limiting,
             links: link_templates(),
         })
@@ -708,6 +775,7 @@ impl HarnessBuilder {
             email,
             clock,
             session_config: self.session_config,
+            authenticators: Arc::default(),
         }
     }
 }
@@ -783,6 +851,13 @@ pub async fn make_user(h: &Harness, email: &str) -> User {
     user
 }
 
+// A user holding one passkey, so a session of theirs can re-authenticate.
+pub async fn user_with_passkey(h: &Harness, email: &str) -> User {
+    let user = make_user(h, email).await;
+    register_passkey(h, user.id, &mut authenticator(), Some("first")).await;
+    user
+}
+
 pub async fn session_for(h: &Harness, user: &User) -> ResolvedSession {
     stored_session(h, user.id).await
 }
@@ -819,31 +894,83 @@ pub async fn register_passkey(
     wa: &mut ResidentAuthenticator,
     name: Option<&str>,
 ) -> StoredPasskey {
-    let session = stored_session(h, user).await;
-    // A fixture gives the user a passkey whatever reauthentication policy the test runs under.
-    let sessions = h.another_process().sessions;
-    let (challenge_id, ccr) = sessions
-        .start_passkey_registration(&session, None, request_context())
-        .await
-        .expect("start_registration");
-    let response = wa.do_registration(ccr);
-    let registered = sessions
-        .finish_passkey_registration(
-            &session,
-            &challenge_id,
-            &response,
-            name.map(ToOwned::to_owned),
-            request_context(),
-        )
-        .await
-        .expect("finish_registration");
+    let (scratch, scratch_email) = h.scratch_process();
+    let name = name.map(ToOwned::to_owned);
     // The registering session is scaffolding; leave the user's session count as the test made it.
+    let (credential_id, scaffolding) = if h.authenticator_for(user).await.is_some() {
+        let session = stored_session(h, user).await;
+        let proof = proof_from(&scratch.sessions, h, &session).await;
+        let (challenge_id, ccr) = scratch
+            .sessions
+            .start_passkey_registration(&session, Some(proof), request_context())
+            .await
+            .expect("start_registration");
+        let response = wa.do_registration(ccr);
+        let registered = scratch
+            .sessions
+            .finish_passkey_registration(
+                &session,
+                &challenge_id,
+                &response,
+                name,
+                request_context(),
+            )
+            .await
+            .expect("finish_registration");
+        (registered.credential_id, session.id)
+    } else {
+        // Nothing can re-authenticate for a user without a passkey, so the first one comes
+        // through recovery.
+        let email = h
+            .users
+            .find_user_by_id(user)
+            .await
+            .expect("find user")
+            .expect("user exists")
+            .email;
+        scratch
+            .recovery
+            .request_recovery(&email, request_context())
+            .await
+            .expect("request recovery");
+        scratch.drain().await;
+        let link = scratch_email
+            .sent()
+            .into_iter()
+            .find(|e| e.subject == "Recover access with a new passkey")
+            .expect("recovery link sent");
+        let started = scratch
+            .recovery
+            .redeem_recovery_link(
+                &token_from_email(&link.body_text, RECOVERY_URL),
+                request_context(),
+            )
+            .await
+            .expect("redeem recovery link");
+        let response = wa.do_registration(started.options);
+        let recovered = scratch
+            .recovery
+            .finish_recovery(
+                &started.challenge_id,
+                &response,
+                name,
+                RequestTransport::Cookie,
+                request_context(),
+            )
+            .await
+            .expect("finish recovery");
+        (
+            recovered.passkey.credential_id,
+            recovered.session.session.id,
+        )
+    };
     h.sessions
-        .delete_session(session.id)
+        .delete_session(scaffolding)
         .await
         .expect("drop registering session");
+    h.remember(wa);
     h.passkeys
-        .find_passkey_by_credential_id(&registered.credential_id)
+        .find_passkey_by_credential_id(&credential_id)
         .await
         .expect("find passkey")
         .expect("passkey persisted")
@@ -883,6 +1010,7 @@ pub async fn provision_user(h: &Harness, email: &str) -> User {
         )
         .await
         .expect("signup finish");
+    h.remember(&wa);
     outcome.user
 }
 

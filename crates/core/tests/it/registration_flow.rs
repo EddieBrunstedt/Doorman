@@ -184,7 +184,7 @@ async fn redeeming_a_recovery_link_replaces_unfinished_registrations() {
     let session = session_for(&h, &user).await;
     let (stale_id, stale_options) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("start a registration before the redeem");
 
@@ -217,17 +217,21 @@ async fn adding_a_passkey_replaces_the_users_unfinished_addition() {
     let bystander_session = session_for(&h, &bystander).await;
     let (bystander_id, bystander_options) = h
         .session_manager
-        .start_passkey_registration(&bystander_session, None, request_context())
+        .start_passkey_registration(
+            &bystander_session,
+            Some(h.proof(&bystander_session).await),
+            request_context(),
+        )
         .await
         .expect("bystander starts");
     let (abandoned_id, abandoned_options) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("first start");
     let (retry_id, retry_options) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("a retry is never refused");
 
@@ -274,7 +278,7 @@ async fn adding_a_passkey_leaves_a_recovery_registration_alone() {
     let stolen = session_for(&h, &user).await;
 
     h.session_manager
-        .start_passkey_registration(&stolen, None, request_context())
+        .start_passkey_registration(&stolen, Some(h.proof(&stolen).await), request_context())
         .await
         .expect("a session starts an addition");
 
@@ -293,7 +297,7 @@ async fn finishing_a_recovery_registration_drops_registrations_started_since_the
     let session = session_for(&h, &user).await;
     let (meanwhile_id, meanwhile_options) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("start a registration after the redeem");
 
@@ -410,7 +414,11 @@ async fn start(
             let session = session_for(h, &user).await;
             let (challenge_id, options) = h
                 .session_manager
-                .start_passkey_registration(&session, None, request_context())
+                .start_passkey_registration(
+                    &session,
+                    Some(h.proof(&session).await),
+                    request_context(),
+                )
                 .await
                 .expect("start_registration");
             return (Some(user), session, challenge_id, options);
@@ -497,7 +505,11 @@ impl Starter {
             Starter::Link(link, token) => link.redeem(h, token).await.map(drop),
             Starter::Session(session) => h
                 .session_manager
-                .start_passkey_registration(session, None, request_context())
+                .start_passkey_registration(
+                    session,
+                    Some(h.proof(session).await),
+                    request_context(),
+                )
                 .await
                 .map(drop),
         }

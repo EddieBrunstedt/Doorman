@@ -4,6 +4,7 @@ use axum::http::{Method, StatusCode, header};
 use doorman_axum::dto::{PasskeyAuthenticateFinishRequest, PasskeyChallenge, SessionDto};
 use doorman_core::session::SessionConfig;
 use doorman_core::storage::SessionTransport;
+use serde_json::json;
 use webauthn_rs::prelude::RequestChallengeResponse;
 
 use crate::common::{
@@ -300,6 +301,7 @@ async fn ending_a_dpop_session_sets_no_cookie() {
         let reply = app
             .call(method.clone(), &target)
             .session(&session)
+            .json(&json!({ "reauthentication": app.proof(&session).await }))
             .send()
             .await;
 

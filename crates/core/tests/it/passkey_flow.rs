@@ -17,19 +17,19 @@ use crate::common::{
     Harness, RECOVERY_URL, assert_discoverable_request_options,
     assert_resident_registration_options, authenticator, kinds, last_email_change_token, log_in,
     logged_in_user, make_user, passkey_config, passkey_count, provision_user, register_passkey,
-    session_count, session_for, token_from_email, within_deadline,
+    session_count, session_for, token_from_email, user_with_passkey, within_deadline,
 };
 
 #[tokio::test]
 async fn register_then_discoverable_authenticate_round_trip() {
     let h = Harness::fresh();
-    let user = make_user(&h, "alice@example.com").await;
+    let user = user_with_passkey(&h, "alice@example.com").await;
     let mut wa = authenticator();
 
     let session = session_for(&h, &user).await;
     let (challenge_id, ccr) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("start_registration");
     let response = wa.do_registration(ccr);
@@ -46,7 +46,11 @@ async fn register_then_discoverable_authenticate_round_trip() {
         .expect("finish_registration");
     assert_eq!(passkey.user_id, user.id);
     assert_eq!(passkey.name.as_deref(), Some("Alice's Mac"));
-    assert_eq!(passkey_count(&h, user.id).await, 1);
+    assert_eq!(
+        passkey_count(&h, user.id).await,
+        2,
+        "the fixture passkey and the new one"
+    );
     let err = h
         .session_manager
         .finish_passkey_registration(&session, &challenge_id, &response, None, request_context())
@@ -133,12 +137,12 @@ async fn registration_captures_device_metadata_and_surfaces_it_in_summary() {
 #[tokio::test]
 async fn registration_stores_each_reported_transport_once() {
     let h = Harness::fresh();
-    let user = make_user(&h, "transports@example.com").await;
+    let user = user_with_passkey(&h, "transports@example.com").await;
     let mut wa = authenticator();
     let session = session_for(&h, &user).await;
     let (challenge_id, ccr) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("start_registration");
     let mut response = wa.do_registration(ccr);
@@ -271,9 +275,10 @@ async fn second_registration_excludes_existing_passkeys() {
 
     register_passkey(&h, user.id, &mut wa, None).await;
 
+    let session = session_for(&h, &user).await;
     let (_id2, ccr2) = h
         .session_manager
-        .start_passkey_registration(&session_for(&h, &user).await, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("start second registration");
     assert_resident_registration_options(&ccr2);
@@ -287,12 +292,12 @@ async fn second_registration_excludes_existing_passkeys() {
 #[tokio::test]
 async fn finish_registration_rejects_unknown_challenge() {
     let h = Harness::fresh();
-    let user = make_user(&h, "ghost@example.com").await;
+    let user = user_with_passkey(&h, "ghost@example.com").await;
     let mut wa = authenticator();
     let session = session_for(&h, &user).await;
     let (challenge_id, ccr) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("start");
     let response = wa.do_registration(ccr);
@@ -312,13 +317,17 @@ async fn finish_registration_rejects_unknown_challenge() {
 #[tokio::test]
 async fn an_added_passkey_finishes_only_in_the_session_that_started_it() {
     let h = Harness::fresh();
-    let user = make_user(&h, "two-tabs@example.com").await;
+    let user = user_with_passkey(&h, "two-tabs@example.com").await;
     let mut wa = authenticator();
     let started_in = session_for(&h, &user).await;
     let other = session_for(&h, &user).await;
     let (challenge_id, ccr) = h
         .session_manager
-        .start_passkey_registration(&started_in, None, request_context())
+        .start_passkey_registration(
+            &started_in,
+            Some(h.proof(&started_in).await),
+            request_context(),
+        )
         .await
         .expect("start");
     let response = wa.do_registration(ccr);
@@ -332,7 +341,7 @@ async fn an_added_passkey_finishes_only_in_the_session_that_started_it() {
         matches!(err, Error::InvalidPasskeyChallenge),
         "got: {err:?}"
     );
-    assert_eq!(passkey_count(&h, user.id).await, 0, "no passkey stored");
+    assert_eq!(passkey_count(&h, user.id).await, 1, "no new passkey stored");
     assert!(kinds(&h.audit.events()).iter().any(|k| matches!(
         k,
         AuditEventKind::RedemptionFailed {
@@ -346,12 +355,12 @@ async fn an_added_passkey_finishes_only_in_the_session_that_started_it() {
 #[tokio::test]
 async fn finish_registration_rejects_expired_challenge() {
     let h = Harness::fresh();
-    let user = make_user(&h, "slow@example.com").await;
+    let user = user_with_passkey(&h, "slow@example.com").await;
     let mut wa = authenticator();
     let session = session_for(&h, &user).await;
     let (challenge_id, ccr) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("start");
     let response = wa.do_registration(ccr);
@@ -376,12 +385,12 @@ async fn finish_registration_rejects_expired_challenge() {
 #[tokio::test]
 async fn finish_registration_rejects_malformed_challenge() {
     let h = Harness::fresh();
-    let user = make_user(&h, "garbled@example.com").await;
+    let user = user_with_passkey(&h, "garbled@example.com").await;
     let mut wa = authenticator();
     let session = session_for(&h, &user).await;
     let (challenge_id, ccr) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("start");
     let response = wa.do_registration(ccr);
@@ -403,7 +412,7 @@ async fn finish_registration_rejects_malformed_challenge() {
         .await
         .expect_err("malformed");
     assert!(matches!(err, Error::InvalidPasskeyChallenge));
-    assert_eq!(passkey_count(&h, user.id).await, 0, "no passkey stored");
+    assert_eq!(passkey_count(&h, user.id).await, 1, "no new passkey stored");
     assert!(kinds(&h.audit.events()).iter().any(|k| matches!(
         k,
         AuditEventKind::RedemptionFailed {
@@ -417,13 +426,13 @@ async fn finish_registration_rejects_malformed_challenge() {
 #[tokio::test]
 async fn finish_registration_against_deleted_user_writes_no_orphan_passkey() {
     let h = Harness::fresh();
-    let user = make_user(&h, "vanishing@example.com").await;
+    let user = user_with_passkey(&h, "vanishing@example.com").await;
     let mut wa = authenticator();
 
     let session = session_for(&h, &user).await;
     let (challenge_id, ccr) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("start");
     let response = wa.do_registration(ccr);
@@ -441,8 +450,8 @@ async fn finish_registration_against_deleted_user_writes_no_orphan_passkey() {
     );
     assert_eq!(
         passkey_count(&h, user.id).await,
-        0,
-        "no passkey written against the deleted user"
+        1,
+        "no new passkey written against the deleted user"
     );
     assert!(kinds(&h.audit.events()).iter().any(|k| matches!(
         k,
@@ -591,13 +600,13 @@ async fn finish_authentication_rejects_tampered_signature() {
 #[tokio::test]
 async fn finish_registration_rejects_tampered_attestation() {
     let h = Harness::fresh();
-    let user = make_user(&h, "tamper-reg@example.com").await;
+    let user = user_with_passkey(&h, "tamper-reg@example.com").await;
     let mut wa = authenticator();
 
     let session = session_for(&h, &user).await;
     let (challenge_id, ccr) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("start");
     let mut response = wa.do_registration(ccr);
@@ -614,8 +623,8 @@ async fn finish_registration_rejects_tampered_attestation() {
     assert!(matches!(err, Error::Webauthn(_)));
     assert_eq!(
         passkey_count(&h, user.id).await,
-        0,
-        "no passkey written for a tampered attestation"
+        1,
+        "no new passkey written for a tampered attestation"
     );
 }
 
@@ -1010,7 +1019,7 @@ async fn remove_passkey_emits_audit_sends_notice_and_blocks_login() {
             DestructiveAction::RemovePasskey {
                 credential_id: passkey.credential_id.clone(),
             },
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await
@@ -1034,8 +1043,8 @@ async fn remove_passkey_emits_audit_sends_notice_and_blocks_login() {
 #[tokio::test]
 async fn remove_passkey_refuses_other_users_passkey_without_notice() {
     let h = Harness::fresh();
-    let alice = make_user(&h, "a@example.com").await;
-    let bob = make_user(&h, "b@example.com").await;
+    let alice = user_with_passkey(&h, "a@example.com").await;
+    let bob = user_with_passkey(&h, "b@example.com").await;
     let mut wa = authenticator();
     let passkey = register_passkey(&h, alice.id, &mut wa, None).await;
     let bob_session = session_for(&h, &bob).await;
@@ -1048,7 +1057,7 @@ async fn remove_passkey_refuses_other_users_passkey_without_notice() {
             DestructiveAction::RemovePasskey {
                 credential_id: passkey.credential_id.clone(),
             },
-            None,
+            Some(h.proof(&bob_session).await),
             request_context(),
         )
         .await
@@ -1056,8 +1065,8 @@ async fn remove_passkey_refuses_other_users_passkey_without_notice() {
     assert!(matches!(err, Error::PasskeyNotFound));
     assert_eq!(
         passkey_count(&h, alice.id).await,
-        1,
-        "alice's passkey untouched"
+        2,
+        "alice's passkeys untouched"
     );
     assert_eq!(h.email.sent().len(), mail_before, "no removal email sent");
 }
@@ -1065,7 +1074,7 @@ async fn remove_passkey_refuses_other_users_passkey_without_notice() {
 #[tokio::test]
 async fn remove_missing_passkey_sends_no_notice() {
     let h = Harness::fresh();
-    let user = make_user(&h, "missing@example.com").await;
+    let user = user_with_passkey(&h, "missing@example.com").await;
     let session = session_for(&h, &user).await;
 
     let err = h
@@ -1075,7 +1084,7 @@ async fn remove_missing_passkey_sends_no_notice() {
             DestructiveAction::RemovePasskey {
                 credential_id: b"missing passkey".to_vec(),
             },
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await
@@ -1100,7 +1109,7 @@ async fn remove_passkey_notice_failure_does_not_undo_removal() {
             DestructiveAction::RemovePasskey {
                 credential_id: passkey.credential_id.clone(),
             },
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await
@@ -1175,7 +1184,7 @@ async fn removing_a_passkey_ends_the_sessions_it_started() {
             DestructiveAction::RemovePasskey {
                 credential_id: recovered.passkey.credential_id.clone(),
             },
-            None,
+            Some(h.proof(&own_session).await),
             request_context(),
         )
         .await
@@ -1233,7 +1242,7 @@ async fn removing_a_passkey_ends_only_its_sessions_and_ends_the_acting_session_i
             DestructiveAction::RemovePasskey {
                 credential_id: second_passkey.credential_id.clone(),
             },
-            None,
+            Some(h.proof(&alice.session.session).await),
             request_context(),
         )
         .await
@@ -1280,7 +1289,7 @@ async fn removing_a_passkey_ends_only_its_sessions_and_ends_the_acting_session_i
             DestructiveAction::RemovePasskey {
                 credential_id: alice.credential_id.clone(),
             },
-            None,
+            Some(h.proof(&alice.session.session).await),
             request_context(),
         )
         .await
@@ -1333,7 +1342,7 @@ async fn a_login_racing_passkey_removal_leaves_no_session_behind() {
                         DestructiveAction::RemovePasskey {
                             credential_id: passkey.credential_id.clone(),
                         },
-                        None,
+                        Some(h.proof(&remover_session).await),
                         request_context(),
                     )
                     .await
@@ -1422,12 +1431,12 @@ async fn rename_passkey_clears_name_with_none() {
 #[tokio::test]
 async fn a_refused_passkey_name_leaves_the_registration_challenge_usable() {
     let h = Harness::fresh();
-    let user = make_user(&h, "naming@example.com").await;
+    let user = user_with_passkey(&h, "naming@example.com").await;
     let mut wa = authenticator();
     let session = session_for(&h, &user).await;
     let (challenge_id, ccr) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("start_registration");
     let response = wa.do_registration(ccr);
@@ -1452,7 +1461,7 @@ async fn a_refused_passkey_name_leaves_the_registration_challenge_usable() {
             "{name:?}: {err:?}"
         );
     }
-    assert_eq!(passkey_count(&h, user.id).await, 0);
+    assert_eq!(passkey_count(&h, user.id).await, 1, "no new passkey stored");
 
     let passkey = finish("  Work laptop  ")
         .await
@@ -1555,20 +1564,26 @@ async fn rename_missing_passkey_fails() {
 #[tokio::test]
 async fn start_registration_for_deleted_user_errors() {
     let h = Harness::fresh();
-    let user = make_user(&h, "deleted@example.com").await;
+    let user = user_with_passkey(&h, "deleted@example.com").await;
+    let session = session_for(&h, &user).await;
+    let proof = h.proof(&session).await;
     h.users.delete_user(user.id).await.expect("delete user");
     let err = h
         .session_manager
-        .start_passkey_registration(&session_for(&h, &user).await, None, request_context())
+        .start_passkey_registration(&session, Some(proof), request_context())
         .await
         .expect_err("unknown user");
-    assert!(matches!(err, Error::UserNotFound));
+    // Re-authentication finds no user behind the passkey.
+    assert!(matches!(err, Error::AuthenticationFailed), "{err:?}");
 }
 
 #[tokio::test]
 async fn start_registration_refuses_disabled_user() {
     let h = Harness::fresh();
     let user = make_user(&h, "disabled@example.com").await;
+    register_passkey(&h, user.id, &mut authenticator(), None).await;
+    let session = session_for(&h, &user).await;
+    let proof = h.proof(&session).await;
     let now = h.clock.now();
     h.users
         .set_user_status(user.id, UserStatus::Disabled { at: now }, now)
@@ -1577,7 +1592,7 @@ async fn start_registration_refuses_disabled_user() {
 
     let err = h
         .session_manager
-        .start_passkey_registration(&session_for(&h, &user).await, None, request_context())
+        .start_passkey_registration(&session, Some(proof), request_context())
         .await
         .expect_err("disabled user must be refused");
     assert!(matches!(err, Error::UserDisabled));
@@ -1587,8 +1602,9 @@ async fn start_registration_refuses_disabled_user() {
         .set_user_status(user.id, UserStatus::Active, now)
         .await
         .expect("re-enable user");
+    let session = session_for(&h, &user).await;
     h.session_manager
-        .start_passkey_registration(&session_for(&h, &user).await, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("an enabled user can start again");
 }
@@ -1610,7 +1626,7 @@ async fn registration_is_rejected_once_passkey_cap_is_reached() {
     let session = session_for(&h, &user).await;
     let (challenge_id, ccr) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("second start allowed");
     let response = wa.do_registration(ccr);
@@ -1667,7 +1683,7 @@ async fn login_and_email_change_report_the_users_passkey_count() {
             DestructiveAction::RequestEmailChange {
                 new_email: "new@example.com".into(),
             },
-            None,
+            Some(h.proof(&login.session.session).await),
             request_context(),
         )
         .await
@@ -1830,13 +1846,15 @@ async fn passkey_removal_and_renaming_answer_alike_for_missing_and_other_users_p
     let attacker = logged_in_user(&h, "mallory@example.com").await;
     let missing = vec![9u8; 32];
 
-    let remove = |credential_id: Vec<u8>| {
-        h.session_manager.perform(
-            &attacker.session.session,
-            DestructiveAction::RemovePasskey { credential_id },
-            None,
-            request_context(),
-        )
+    let remove = async |credential_id: Vec<u8>| {
+        h.session_manager
+            .perform(
+                &attacker.session.session,
+                DestructiveAction::RemovePasskey { credential_id },
+                Some(h.proof(&attacker.session.session).await),
+                request_context(),
+            )
+            .await
     };
     let remove_other = remove(victim.credential_id.clone())
         .await

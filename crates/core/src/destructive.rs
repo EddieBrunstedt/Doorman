@@ -1,7 +1,7 @@
 use crate::context::CoreDeps;
 use crate::error::{Error, Result};
 use crate::passkey::PasskeyManager;
-use crate::reauth::{Cleared, Gated, ReauthAction, ReauthGate, ReauthProof};
+use crate::reauth::{Cleared, ReauthGate, ReauthProof};
 use crate::security_notice::{SecurityNotice, SecurityNotices};
 use crate::session::{ResolvedSession, SessionContext};
 use crate::session_records::SessionRecords;
@@ -18,13 +18,14 @@ pub enum DestructiveAction {
 }
 
 impl DestructiveAction {
-    pub fn reauth_action(&self) -> ReauthAction {
+    // A label for logs; the action itself can carry an email address.
+    fn name(&self) -> &'static str {
         match self {
-            Self::DeleteUser => ReauthAction::DeleteUser,
-            Self::RequestEmailChange { .. } => ReauthAction::RequestEmailChange,
-            Self::RemovePasskey { .. } => ReauthAction::RemovePasskey,
-            Self::RevokeAnotherSession { .. } => ReauthAction::RevokeAnotherSession,
-            Self::RevokeOtherSessions => ReauthAction::RevokeOtherSessions,
+            Self::DeleteUser => "delete_user",
+            Self::RequestEmailChange { .. } => "request_email_change",
+            Self::RemovePasskey { .. } => "remove_passkey",
+            Self::RevokeAnotherSession { .. } => "revoke_another_session",
+            Self::RevokeOtherSessions => "revoke_other_sessions",
         }
     }
 }
@@ -62,7 +63,7 @@ impl DestructiveActions {
 
     #[tracing::instrument(
         skip_all,
-        fields(user_id = %session.user_id, session_id = %session.id, action = ?action.reauth_action()),
+        fields(user_id = %session.user_id, session_id = %session.id, action = action.name()),
     )]
     pub(crate) async fn perform(
         &self,
@@ -77,11 +78,7 @@ impl DestructiveActions {
             tracing::info!(outcome = "acting_session", "session revoke refused");
             return Err(Error::ActingSessionNotRevocable);
         }
-        let gated = Gated::DestructiveAction(action.reauth_action());
-        let cleared = self
-            .gate
-            .clear(gated, session, proof.as_ref(), context)
-            .await?;
+        let cleared = self.gate.clear(session, proof.as_ref(), context).await?;
         match action {
             DestructiveAction::DeleteUser => {
                 self.user.delete_user(cleared).await?;

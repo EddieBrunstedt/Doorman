@@ -6,14 +6,12 @@ use axum::http::{Method, Request, StatusCode};
 use axum::routing::post;
 use doorman_axum::dto::Reauthentication;
 use doorman_axum::{AuthService, PurgeSchedule};
-use doorman_core::assembly::AuthCoreRequired;
 use doorman_core::memory::InMemoryStorage;
-use doorman_core::reauth::{ReauthAction, ReauthPolicy};
 use doorman_test_support::CapturingEmailSender;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use crate::common::{ResidentAuthenticator, TestApp, core_builder, harness_core, rp_origin};
+use crate::common::{ResidentAuthenticator, TestApp, core_builder, rp_origin};
 
 #[tokio::test]
 async fn every_session_route_refuses_a_request_without_a_session() {
@@ -55,6 +53,7 @@ async fn a_session_id_that_is_malformed_or_another_users_is_not_found() {
         let reply = app
             .delete(&format!("/auth/sessions/{id}"))
             .session(&alice)
+            .json(&json!({ "reauthentication": app.proof(&alice).await }))
             .send()
             .await;
         assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{id}");
@@ -65,15 +64,7 @@ async fn a_session_id_that_is_malformed_or_another_users_is_not_found() {
 
 #[tokio::test]
 async fn deleting_the_acting_session_logs_out_without_a_gate() {
-    let app = TestApp::with(
-        |r| {
-            harness_core(AuthCoreRequired {
-                reauthentication: ReauthPolicy::required_for([ReauthAction::RevokeAnotherSession]),
-                ..r
-            })
-        },
-        |b| b,
-    );
+    let app = TestApp::new();
     let (acting, _) = app.signup("alice@example.com").await;
 
     let reply = app
@@ -106,21 +97,7 @@ async fn gated_routes_require_and_accept_a_reauthentication() {
         Gated::RevokeOtherSessions,
         Gated::RequestEmailChange,
     ] {
-        let app = TestApp::with(
-            |r| {
-                harness_core(AuthCoreRequired {
-                    reauthentication: ReauthPolicy::required_for([
-                        ReauthAction::DeleteUser,
-                        ReauthAction::RemovePasskey,
-                        ReauthAction::RevokeAnotherSession,
-                        ReauthAction::RevokeOtherSessions,
-                        ReauthAction::RequestEmailChange,
-                    ]),
-                    ..r
-                })
-            },
-            |b| b,
-        );
+        let app = TestApp::new();
         let (auth, mut authenticator) = app.signup("owner@example.com").await;
         let other = app.log_in_again(&mut authenticator).await;
         let (method, path) = match gated {

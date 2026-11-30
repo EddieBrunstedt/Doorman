@@ -12,7 +12,7 @@ use crate::passkey::{PasskeyConfig, PasskeyManager};
 use crate::passkey_registration::PasskeyRegistrations;
 use crate::purge::PurgeSummary;
 use crate::rate_limit::{RateLimitEnforcer, RateLimiting};
-use crate::reauth::{ReauthGate, ReauthPolicy};
+use crate::reauth::ReauthGate;
 use crate::recovery::{RecoveryConfig, RecoveryManager};
 use crate::security_notice::SecurityNotices;
 use crate::session::{SessionConfig, SessionManager};
@@ -55,7 +55,6 @@ pub struct AuthCoreRequired {
     pub email_sender: Arc<dyn EmailSender>,
     pub audit_sink: Arc<dyn AuditSink>,
     pub passkey: PasskeyConfig,
-    pub reauthentication: ReauthPolicy,
     pub rate_limiting: RateLimiting,
     pub links: LinkTemplates,
 }
@@ -126,7 +125,6 @@ impl AuthCoreBuilder {
             email_sender,
             audit_sink,
             passkey: passkey_config,
-            reauthentication: reauth_policy,
             rate_limiting,
             links,
         } = self.required;
@@ -166,7 +164,7 @@ impl AuthCoreBuilder {
             storage,
         );
 
-        let gate = ReauthGate::new(&deps, &passkey_config, reauth_policy);
+        let gate = ReauthGate::new(&deps, &passkey_config);
 
         let registrations = PasskeyRegistrations::new(&deps, &passkey_config);
 

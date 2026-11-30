@@ -4,7 +4,7 @@ use doorman_core::Error;
 use doorman_core::audit::{AuditEventKind, AuthFailureReason, RedemptionFailureReason, SecretKind};
 use doorman_core::clock::Clock;
 use doorman_core::destructive::{CurrentSession, DestructiveAction};
-use doorman_core::reauth::{ReauthAction, ReauthPolicy, ReauthProof};
+use doorman_core::reauth::ReauthProof;
 use doorman_core::session::ResolvedSession;
 use doorman_core::storage::{
     PasskeyStore, SessionId, SessionStore, StoredPasskey, UserStatus, UserStore,
@@ -37,18 +37,6 @@ fn every_action(other_session: SessionId, spare_passkey: &[u8]) -> [DestructiveA
     .map(listed)
 }
 
-fn gated_harness() -> Harness {
-    Harness::builder()
-        .reauth_policy(ReauthPolicy::required_for([
-            ReauthAction::DeleteUser,
-            ReauthAction::RequestEmailChange,
-            ReauthAction::RemovePasskey,
-            ReauthAction::RevokeOtherSessions,
-            ReauthAction::RevokeAnotherSession,
-        ]))
-        .build()
-}
-
 async fn perform(
     h: &Harness,
     session: &ResolvedSession,
@@ -78,87 +66,54 @@ async fn fresh_proof(
 }
 
 #[tokio::test]
-async fn every_destructive_action_needs_a_proof_only_when_the_policy_asks() {
-    for gated in [false, true] {
-        for index in 0..5 {
-            let h = if gated {
-                gated_harness()
-            } else {
-                Harness::fresh()
-            };
-            let mut alice = logged_in_user(&h, "owner@example.com").await;
-            let other = alice.log_in_again(&h).await;
-            let spare =
-                register_passkey(&h, alice.user.id, &mut alice.authenticator, Some("spare")).await;
-            let action = every_action(other.session.id, &spare.credential_id)[index].clone();
-            let current = alice.session.session.clone();
-            let policy = if gated { "gated" } else { "disabled" };
+async fn every_destructive_action_needs_a_proof() {
+    for index in 0..5 {
+        let h = Harness::fresh();
+        let mut alice = logged_in_user(&h, "owner@example.com").await;
+        let other = alice.log_in_again(&h).await;
+        let spare =
+            register_passkey(&h, alice.user.id, &mut alice.authenticator, Some("spare")).await;
+        let action = every_action(other.session.id, &spare.credential_id)[index].clone();
+        let current = alice.session.session.clone();
 
-            let proof = if gated {
-                let refused = perform(&h, &current, action.clone(), None).await;
-                assert!(
-                    matches!(refused, Err(Error::ReauthRequired)),
-                    "{action:?} without a proof under {policy} policy: got {refused:?}",
-                );
-                Some(fresh_proof(&h, &current, &mut alice.authenticator).await)
-            } else {
-                None
-            };
-            perform(&h, &current, action.clone(), proof)
-                .await
-                .unwrap_or_else(|err| panic!("{action:?} under {policy} policy: {err:?}"));
-        }
+        let refused = perform(&h, &current, action.clone(), None).await;
+        assert!(
+            matches!(refused, Err(Error::ReauthRequired)),
+            "{action:?} without a proof: got {refused:?}",
+        );
+        let proof = fresh_proof(&h, &current, &mut alice.authenticator).await;
+        perform(&h, &current, action.clone(), Some(proof))
+            .await
+            .unwrap_or_else(|err| panic!("{action:?} with a proof: {err:?}"));
     }
 }
 
+// Without this gate, a stolen session could add a passkey of its own and re-authenticate with it.
 #[tokio::test]
-async fn adding_a_passkey_needs_a_proof_whenever_any_action_does() {
-    let listed = |action: ReauthAction| match action {
-        ReauthAction::DeleteUser
-        | ReauthAction::RequestEmailChange
-        | ReauthAction::RemovePasskey
-        | ReauthAction::RevokeOtherSessions
-        | ReauthAction::RevokeAnotherSession => action,
-    };
-    let every_reauth_action = [
-        ReauthAction::DeleteUser,
-        ReauthAction::RequestEmailChange,
-        ReauthAction::RemovePasskey,
-        ReauthAction::RevokeOtherSessions,
-        ReauthAction::RevokeAnotherSession,
-    ]
-    .map(listed);
-    for action in every_reauth_action {
-        let h = Harness::builder()
-            .reauth_policy(ReauthPolicy::required_for([action]))
-            .build();
-        let mut alice = logged_in_user(&h, "alice@example.com").await;
-        let current = alice.session.session.clone();
+async fn adding_a_passkey_needs_a_proof() {
+    let h = Harness::fresh();
+    let mut alice = logged_in_user(&h, "alice@example.com").await;
+    let current = alice.session.session.clone();
 
-        // Without this gate, a stolen session could add a passkey of its own and re-authenticate
-        // with it for the action the policy lists.
-        let refused = h
-            .session_manager
-            .start_passkey_registration(&current, None, request_context())
-            .await;
-        assert!(
-            matches!(refused, Err(Error::ReauthRequired)),
-            "adding a passkey without a proof while {action:?} needs one: got {refused:?}",
-        );
+    let refused = h
+        .session_manager
+        .start_passkey_registration(&current, None, request_context())
+        .await;
+    assert!(
+        matches!(refused, Err(Error::ReauthRequired)),
+        "adding a passkey without a proof: got {refused:?}",
+    );
 
-        let proof = fresh_proof(&h, &current, &mut alice.authenticator).await;
-        h.session_manager
-            .start_passkey_registration(&current, Some(proof), request_context())
-            .await
-            .unwrap_or_else(|err| {
-                panic!("adding a passkey with a proof under {action:?}: {err:?}")
-            });
-    }
+    let proof = fresh_proof(&h, &current, &mut alice.authenticator).await;
+    h.session_manager
+        .start_passkey_registration(&current, Some(proof), request_context())
+        .await
+        .expect("adding a passkey with a proof");
 }
 
 #[tokio::test]
 async fn a_gated_step_names_why_reauth_is_impossible_when_the_user_holds_no_passkey() {
-    let h = gated_harness();
+    let h = Harness::fresh();
 
     // A user who holds no passkeys at all cannot re-authenticate for any gated step.
     let no_passkeys = make_user(&h, "no-passkeys@example.com").await;
@@ -180,7 +135,7 @@ async fn a_gated_step_names_why_reauth_is_impossible_when_the_user_holds_no_pass
 
 #[tokio::test]
 async fn gated_action_with_fresh_proof_succeeds_and_audits() {
-    let h = gated_harness();
+    let h = Harness::fresh();
     let user = make_user(&h, "owner@example.com").await;
     let mut wa = authenticator();
     register_passkey(&h, user.id, &mut wa, Some("device")).await;
@@ -219,7 +174,7 @@ async fn gated_action_with_fresh_proof_succeeds_and_audits() {
 
 #[tokio::test]
 async fn successful_reauth_records_the_passkey_use() {
-    let h = gated_harness();
+    let h = Harness::fresh();
     let user = make_user(&h, "owner@example.com").await;
     let mut wa = authenticator();
     let registered = register_passkey(&h, user.id, &mut wa, Some("device")).await;
@@ -255,7 +210,7 @@ async fn successful_reauth_records_the_passkey_use() {
 
 #[tokio::test]
 async fn reauth_refuses_a_disabled_users_passkey() {
-    let h = gated_harness();
+    let h = Harness::fresh();
     let user = make_user(&h, "disabled@example.com").await;
     let mut wa = authenticator();
     let registered = register_passkey(&h, user.id, &mut wa, Some("device")).await;
@@ -303,7 +258,7 @@ fn signature_counter(passkey: &StoredPasskey) -> u64 {
 
 #[tokio::test]
 async fn challenge_is_single_use() {
-    let h = gated_harness();
+    let h = Harness::fresh();
     let user = make_user(&h, "owner@example.com").await;
     let mut wa = authenticator();
     register_passkey(&h, user.id, &mut wa, Some("device")).await;
@@ -348,7 +303,7 @@ async fn challenge_is_single_use() {
 
 #[tokio::test]
 async fn login_challenge_is_not_a_reauth_proof() {
-    let h = gated_harness();
+    let h = Harness::fresh();
     let user = make_user(&h, "owner@example.com").await;
     let mut wa = authenticator();
     let passkey = register_passkey(&h, user.id, &mut wa, Some("device")).await;
@@ -395,7 +350,7 @@ async fn login_challenge_is_not_a_reauth_proof() {
 
 #[tokio::test]
 async fn a_proof_started_in_another_session_is_refused() {
-    let h = gated_harness();
+    let h = Harness::fresh();
     let mut alice = logged_in_user(&h, "owner@example.com").await;
     let other = alice.log_in_again(&h).await;
     let current = alice.session.session.clone();
@@ -441,7 +396,7 @@ async fn a_proof_started_in_another_session_is_refused() {
 
 #[tokio::test]
 async fn expired_challenge_is_rejected() {
-    let h = gated_harness();
+    let h = Harness::fresh();
     let user = make_user(&h, "owner@example.com").await;
     let mut wa = authenticator();
     register_passkey(&h, user.id, &mut wa, Some("device")).await;
@@ -484,7 +439,7 @@ async fn expired_challenge_is_rejected() {
 
 #[tokio::test]
 async fn assertion_from_another_users_passkey_is_rejected() {
-    let h = gated_harness();
+    let h = Harness::fresh();
     let owner = make_user(&h, "owner@example.com").await;
     let attacker = make_user(&h, "attacker@example.com").await;
     let mut owner_wa = authenticator();
@@ -552,7 +507,7 @@ fn scoped_to(
 
 #[tokio::test]
 async fn logging_out_passes_no_gate() {
-    let h = gated_harness();
+    let h = Harness::fresh();
     let alice = logged_in_user(&h, "owner@example.com").await;
     let current = alice.session.session.clone();
     let mail_before = h.email.sent().len();
@@ -576,7 +531,7 @@ async fn logging_out_passes_no_gate() {
 #[tokio::test]
 async fn revoking_the_acting_session_as_another_is_refused_before_the_gate() {
     for with_proof in [false, true] {
-        let h = gated_harness();
+        let h = Harness::fresh();
         let mut alice = logged_in_user(&h, "owner@example.com").await;
         let current = alice.session.session.clone();
         let proof = if with_proof {

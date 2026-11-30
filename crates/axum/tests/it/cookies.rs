@@ -11,6 +11,7 @@ use doorman_core::session::{IdleTimeout, SessionConfig, SessionExpiry};
 use doorman_core::storage::{Session, SessionId, SessionStore, TokenHash, UserId, UserStatus};
 use doorman_test_support::{MockClock, lifetime};
 use jiff::{SignedDuration, Timestamp};
+use serde_json::json;
 
 use crate::common::{
     Client, ResidentAuthenticator, TestApp, TestSession, harness_core, insecure_cookie, rp_origin,
@@ -73,6 +74,7 @@ async fn ending_a_session_clears_its_cookie() {
         let reply = app
             .call(method.clone(), &target)
             .cookie(&session.token)
+            .json(&json!({ "reauthentication": app.proof(&session).await }))
             .send()
             .await;
         assert_eq!(reply.status, StatusCode::NO_CONTENT, "{method} {path}");

@@ -27,7 +27,6 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             external_origin.clone(),
             "doorman purge example",
         )?),
-        reauthentication: ReauthPolicy::disabled(),
         rate_limiting: RateLimiting::enforced(Arc::new(InMemoryRateLimiter::new(Arc::new(
             SystemClock,
         )))),

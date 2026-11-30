@@ -132,7 +132,7 @@ impl Prepared {
                     DestructiveAction::RequestEmailChange {
                         new_email: "new@example.com".into(),
                     },
-                    None,
+                    Some(h.proof(&session).await),
                     context,
                 )
                 .await
@@ -294,13 +294,18 @@ async fn take_from(
     let result = prepared.run(&h, context).await;
     h.drain().await;
 
-    let events = h.audit.events();
-    let new_events = &events[audited_before..];
+    // An email-change request passes the re-authentication gate before its own limits, so the
+    // gate's event is not the step's.
+    let new_events: Vec<_> = h.audit.events()[audited_before..]
+        .iter()
+        .filter(|e| !matches!(e.kind, AuditEventKind::ReauthSucceeded { .. }))
+        .cloned()
+        .collect();
     Outcome {
         result,
         charges: step.charges(expected_ip_key, &subject),
         charged: limiter.charged(),
-        audited: kinds(new_events),
+        audited: kinds(&new_events),
         actors: new_events.iter().map(|e| e.actor.clone()).collect(),
         session_id,
         emails_sent: h.email.sent().len() - mail_before,

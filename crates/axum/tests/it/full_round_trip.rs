@@ -50,7 +50,6 @@ async fn signup_login_recovery_round_trip() {
         passkey: PasskeyConfig::new(
             RelyingParty::from_origin(origin.clone(), "Example").expect("relying party"),
         ),
-        reauthentication: ReauthPolicy::disabled(),
         rate_limiting: RateLimiting::enforced(Arc::new(InMemoryRateLimiter::new(Arc::new(
             SystemClock,
         )))),

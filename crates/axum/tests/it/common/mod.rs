@@ -25,7 +25,6 @@ use doorman_core::email_link::{LinkTemplate, LinkTemplates};
 use doorman_core::memory::{InMemoryRateLimiter, InMemoryStorage};
 use doorman_core::passkey::PasskeyConfig;
 use doorman_core::rate_limit::{RateLimiting, RateLimits};
-use doorman_core::reauth::ReauthPolicy;
 use doorman_core::session::{SessionConfig, SessionManager};
 use doorman_core::storage::{Storage, UserId, UserStatus, UserStore};
 use doorman_test_support::{CapturingEmailSender, dpop_origin, relying_party, token_from_email};
@@ -83,7 +82,6 @@ pub fn core_required(storage: Storage, email: Arc<dyn EmailSender>) -> AuthCoreR
         email_sender: email,
         audit_sink: Arc::new(NoopAuditSink),
         passkey: PasskeyConfig::new(relying_party(rp_origin())),
-        reauthentication: ReauthPolicy::disabled(),
         rate_limiting: RateLimiting::Disabled,
         links: link_templates(),
     }
@@ -564,6 +562,18 @@ impl TestApp {
             challenge_id: challenge.challenge_id,
             assertion: authenticator.do_scoped_authentication(challenge.options),
         }
+    }
+
+    // A re-authentication for a session `session_for` or `session_as` started.
+    pub async fn proof(&self, session: &TestSession) -> Reauthentication {
+        let mut authenticator = self
+            .authenticators
+            .lock()
+            .expect("authenticators lock")
+            .get(&session.user.email)
+            .cloned()
+            .expect("the session's user signed up through session_for or session_as");
+        self.reauth(&mut authenticator, session).await
     }
 
     pub async fn is_authenticated(&self, session: &TestSession) -> bool {

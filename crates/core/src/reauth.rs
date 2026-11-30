@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::fmt;
 
 use webauthn_rs::prelude::{PublicKeyCredential, RequestChallengeResponse};
@@ -11,42 +10,6 @@ use crate::error::{Error, Result};
 use crate::passkey::PasskeyConfig;
 use crate::session::{ResolvedSession, SessionContext};
 use crate::session_records::{LiveSession, SessionRecords};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum ReauthAction {
-    DeleteUser,
-    RequestEmailChange,
-    RemovePasskey,
-    RevokeOtherSessions,
-    RevokeAnotherSession,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ReauthPolicy {
-    required: BTreeSet<ReauthAction>,
-}
-
-impl ReauthPolicy {
-    pub fn required_for(actions: impl IntoIterator<Item = ReauthAction>) -> Self {
-        Self {
-            required: actions.into_iter().collect(),
-        }
-    }
-
-    pub fn disabled() -> Self {
-        Self::default()
-    }
-
-    pub fn requires(&self, action: ReauthAction) -> bool {
-        self.required.contains(&action)
-    }
-
-    // A passkey added without a proof could re-authenticate for every action listed, so adding one
-    // is gated whenever any action is.
-    pub fn requires_for_adding_passkey(&self) -> bool {
-        !self.required.is_empty()
-    }
-}
 
 #[derive(Clone)]
 pub struct ReauthProof {
@@ -61,13 +24,6 @@ impl fmt::Debug for ReauthProof {
             .field("assertion", &self.assertion)
             .finish()
     }
-}
-
-// What a session asks the gate to clear.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Gated {
-    DestructiveAction(ReauthAction),
-    AddPasskey,
 }
 
 // Only the gate builds one, and every gated step's implementation takes one, so none of them can
@@ -89,17 +45,15 @@ impl Cleared {
 #[derive(Clone)]
 pub(crate) struct ReauthGate {
     records: SessionRecords,
-    policy: ReauthPolicy,
     challenges: PasskeyChallenges,
     assertions: AssertionVerifier,
     audit: AuditDispatch,
 }
 
 impl ReauthGate {
-    pub(crate) fn new(deps: &CoreDeps, config: &PasskeyConfig, policy: ReauthPolicy) -> Self {
+    pub(crate) fn new(deps: &CoreDeps, config: &PasskeyConfig) -> Self {
         Self {
             records: deps.sessions.clone(),
-            policy,
             challenges: PasskeyChallenges::from_deps(deps, config),
             assertions: AssertionVerifier::from_deps(deps, config.relying_party.webauthn().clone()),
             audit: deps.audit.clone(),
@@ -118,31 +72,24 @@ impl ReauthGate {
         Ok((id, rcr))
     }
 
-    #[tracing::instrument(skip_all, fields(gated = ?gated))]
+    #[tracing::instrument(skip_all)]
     pub(crate) async fn clear(
         &self,
-        gated: Gated,
         session: &ResolvedSession,
         proof: Option<&ReauthProof>,
         context: SessionContext,
     ) -> Result<Cleared> {
         let session = self.records.reread(session, context).await?;
-        let needs_proof = match gated {
-            Gated::DestructiveAction(action) => self.policy.requires(action),
-            Gated::AddPasskey => self.policy.requires_for_adding_passkey(),
+        let Some(proof) = proof else {
+            // Tell the client why it can't re-authenticate before asking for a proof that
+            // /reauth/start would refuse.
+            self.challenges
+                .passkeys_that_can_reauthenticate(session.user_id)
+                .await?;
+            tracing::info!(outcome = "proof_required", "reauth required");
+            return Err(Error::ReauthRequired);
         };
-        if needs_proof {
-            let Some(proof) = proof else {
-                // Tell the client why it can't re-authenticate before asking for a proof that
-                // /reauth/start would refuse.
-                self.challenges
-                    .passkeys_that_can_reauthenticate(session.user_id)
-                    .await?;
-                tracing::info!(outcome = "proof_required", "reauth required");
-                return Err(Error::ReauthRequired);
-            };
-            self.verify(&session, proof).await?;
-        }
+        self.verify(&session, proof).await?;
         Ok(Cleared { session })
     }
 
@@ -169,34 +116,5 @@ impl ReauthGate {
             .emit(session.actor(), AuditEventKind::ReauthSucceeded { user_id })
             .await;
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn required_for_gates_only_listed_actions() {
-        let policy =
-            ReauthPolicy::required_for([ReauthAction::DeleteUser, ReauthAction::RemovePasskey]);
-        assert!(policy.requires(ReauthAction::DeleteUser));
-        assert!(policy.requires(ReauthAction::RemovePasskey));
-        assert!(!policy.requires(ReauthAction::RequestEmailChange));
-    }
-
-    #[test]
-    fn disabled_gates_nothing() {
-        let policy = ReauthPolicy::disabled();
-        assert!(!policy.requires(ReauthAction::DeleteUser));
-        assert!(!policy.requires(ReauthAction::RequestEmailChange));
-        assert!(!policy.requires(ReauthAction::RemovePasskey));
-        assert!(!policy.requires_for_adding_passkey());
-    }
-
-    #[test]
-    fn any_listed_action_gates_adding_a_passkey() {
-        let policy = ReauthPolicy::required_for([ReauthAction::DeleteUser]);
-        assert!(policy.requires_for_adding_passkey());
     }
 }

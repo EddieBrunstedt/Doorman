@@ -159,13 +159,14 @@ async fn recovery_started_before_an_email_change_cannot_finish() {
         .await
         .expect("redeem");
 
+    let session = session_for(&h, &user).await;
     h.session_manager
         .perform(
-            &session_for(&h, &user).await,
+            &session,
             DestructiveAction::RequestEmailChange {
                 new_email: "new@example.com".into(),
             },
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await
@@ -356,7 +357,7 @@ async fn finishing_recovery_invalidates_remaining_recovery_links_without_touchin
             DestructiveAction::RequestEmailChange {
                 new_email: "alice-new@example.com".into(),
             },
-            None,
+            Some(h.proof(&session).await),
             request_context(),
         )
         .await
@@ -684,7 +685,7 @@ async fn ordinary_registration_still_rejected_at_cap() {
     let session = session_for(&h, &user).await;
     let (challenge_id, ccr) = h
         .session_manager
-        .start_passkey_registration(&session, None, request_context())
+        .start_passkey_registration(&session, Some(h.proof(&session).await), request_context())
         .await
         .expect("start allowed at the cap");
     let response = filler.do_registration(ccr);

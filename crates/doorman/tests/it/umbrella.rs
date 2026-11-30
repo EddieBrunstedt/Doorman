@@ -22,10 +22,6 @@ async fn umbrella_prelude_builds_the_stack() -> std::result::Result<(), Box<dyn 
         email_sender: Arc::new(TerminalEmailSender),
         audit_sink: Arc::new(NoopAuditSink),
         passkey: PasskeyConfig::new(RelyingParty::from_origin(origin.clone(), "Example")?),
-        reauthentication: ReauthPolicy::required_for([
-            ReauthAction::DeleteUser,
-            ReauthAction::RemovePasskey,
-        ]),
         rate_limiting: RateLimiting::enforced(Arc::new(InMemoryRateLimiter::new(Arc::new(
             SystemClock,
         )))),

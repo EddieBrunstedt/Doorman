@@ -29,7 +29,7 @@ pub use crate::rate_limit::{
     RateLimit, RateLimitDecision, RateLimitKey, RateLimitPolicy, RateLimiter, RateLimiting,
     RateLimits,
 };
-pub use crate::reauth::{ReauthAction, ReauthPolicy, ReauthProof};
+pub use crate::reauth::ReauthProof;
 pub use crate::recovery::{RecoveryConfig, RecoveryManager};
 pub use crate::relying_party::{RelyingParty, RelyingPartyBuilder, RelyingPartyError};
 pub use crate::session::{

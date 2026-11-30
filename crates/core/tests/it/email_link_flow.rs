@@ -70,13 +70,14 @@ impl Link {
             }
             Link::EmailChange => {
                 let owner = owner.expect("email change requires an existing owner");
+                let session = session_for(h, owner).await;
                 h.session_manager
                     .perform(
-                        &session_for(h, owner).await,
+                        &session,
                         DestructiveAction::RequestEmailChange {
                             new_email: "new@example.com".into(),
                         },
-                        None,
+                        Some(h.proof(&session).await),
                         context,
                     )
                     .await?;
@@ -276,7 +277,11 @@ async fn no_link_is_issued_to_a_disabled_user() {
         let result = link.request(&h, Some(&owner)).await;
 
         assert_eq!(h.email.sent().len(), mail_before, "{link:?}");
-        result.expect("silent ok");
+        match link {
+            // Re-authentication refuses a disabled user's passkey before any link is considered.
+            Link::EmailChange => assert!(matches!(result, Err(Error::UserDisabled)), "{result:?}"),
+            Link::Signup | Link::Recovery => result.expect("silent ok"),
+        }
         if let Some(refusal) = refused_issue(link, owner.id) {
             assert!(kinds(&h.audit.events()).contains(&refusal), "{link:?}");
         }
@@ -402,7 +407,7 @@ async fn every_email_link_request_refuses_multi_recipient_addresses() {
                         DestructiveAction::RequestEmailChange {
                             new_email: raw.into(),
                         },
-                        None,
+                        Some(h.proof(session.as_ref().expect("session")).await),
                         request_context(),
                     )
                     .await

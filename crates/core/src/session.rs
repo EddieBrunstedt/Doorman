@@ -17,7 +17,7 @@ use crate::dpop::{DpopOrigin, DpopProof, ProvenDpopKey};
 use crate::error::Result;
 use crate::lifetime::Lifetime;
 use crate::passkey::PasskeyManager;
-use crate::reauth::{Gated, ReauthGate, ReauthProof};
+use crate::reauth::{ReauthGate, ReauthProof};
 use crate::session_records::SessionRecords;
 use crate::storage::{PasskeySummary, Session, SessionSummary, TokenHash, User};
 pub use crate::token::hash_token;
@@ -307,10 +307,7 @@ impl SessionManager {
         proof: Option<ReauthProof>,
         context: SessionContext,
     ) -> Result<(String, CreationChallengeResponse)> {
-        let cleared = self
-            .gate
-            .clear(Gated::AddPasskey, session, proof.as_ref(), context)
-            .await?;
+        let cleared = self.gate.clear(session, proof.as_ref(), context).await?;
         self.passkey.start_registration(cleared).await
     }
 

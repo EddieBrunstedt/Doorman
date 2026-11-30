@@ -105,7 +105,10 @@ async fn passkeys_are_added_listed_renamed_and_removed() {
     let app = TestApp::new();
     let (auth, mut authenticator) = app.signup("alice@example.com").await;
 
-    let added = app.register_passkey(&mut authenticator, &auth, None).await;
+    let proof = app.reauth(&mut authenticator, &auth).await;
+    let added = app
+        .register_passkey(&mut authenticator, &auth, Some(proof))
+        .await;
     assert_eq!(added.name.as_deref(), Some("backup device"));
 
     let list = app.get("/auth/passkey").session(&auth).send().await;
@@ -124,7 +127,13 @@ async fn passkeys_are_added_listed_renamed_and_removed() {
     assert_eq!(renamed.credential_id, added.credential_id);
     assert_eq!(renamed.name.as_deref(), Some("My Laptop"));
 
-    let removed = app.delete(&path).session(&auth).send().await;
+    let proof = app.reauth(&mut authenticator, &auth).await;
+    let removed = app
+        .delete(&path)
+        .session(&auth)
+        .json(&json!({ "reauthentication": proof }))
+        .send()
+        .await;
     assert_eq!(removed.status, StatusCode::NO_CONTENT);
     let list = app.get("/auth/passkey").session(&auth).send().await;
     let remaining: Vec<PasskeyDto> = list.json();
@@ -151,13 +160,19 @@ async fn sessions_are_listed_and_revoked() {
     let revoke_one = app
         .delete(&format!("/auth/sessions/{}", other.session.id))
         .session(&caller)
+        .json(&json!({ "reauthentication": app.proof(&caller).await }))
         .send()
         .await;
     assert_eq!(revoke_one.status, StatusCode::NO_CONTENT);
     assert!(!app.is_authenticated(&other).await);
     assert!(app.is_authenticated(&third).await);
 
-    let revoke_others = app.delete("/auth/sessions").session(&caller).send().await;
+    let revoke_others = app
+        .delete("/auth/sessions")
+        .session(&caller)
+        .json(&json!({ "reauthentication": app.proof(&caller).await }))
+        .send()
+        .await;
     assert_eq!(revoke_others.status, StatusCode::NO_CONTENT);
     assert!(!app.is_authenticated(&third).await);
     assert!(app.is_authenticated(&caller).await);
@@ -171,7 +186,10 @@ async fn an_email_change_is_requested_and_confirmed() {
     let request = app
         .post("/auth/user/email")
         .session(&session)
-        .json(&json!({ "new_email": "after@example.com" }))
+        .json(&json!({
+            "new_email": "after@example.com",
+            "reauthentication": app.proof(&session).await,
+        }))
         .send()
         .await;
     assert_eq!(request.status, StatusCode::NO_CONTENT);
