@@ -788,7 +788,7 @@ pub async fn make_user(h: &Harness, email: &str) -> User {
     let now = h.clock.now();
     let user = User {
         id: UserId::new(),
-        email: Some(email.to_ascii_lowercase()),
+        email: email.to_ascii_lowercase(),
         status: UserStatus::Active,
         created_at: now,
         updated_at: now,

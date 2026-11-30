@@ -1,6 +1,6 @@
 CREATE TABLE users (
     id BYTEA PRIMARY KEY,
-    email TEXT UNIQUE,
+    email TEXT NOT NULL UNIQUE,
     status TEXT NOT NULL DEFAULT 'active',
     disabled_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL,
@@ -27,7 +27,7 @@ CREATE TABLE email_links (
     token_hash BYTEA PRIMARY KEY,
     purpose TEXT NOT NULL,
     user_id BYTEA,
-    owner_email TEXT,
+    owner_email TEXT NOT NULL,
     new_email TEXT,
     session_id BYTEA,
     created_at TIMESTAMPTZ NOT NULL,

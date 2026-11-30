@@ -402,7 +402,7 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
         token_hash: hash_token("duplicate-link"),
         kind: EmailLinkKind::Recovery {
             user_id: owner,
-            owner_email: None,
+            owner_email: "owner@example.com".to_owned(),
         },
         created_at: now,
         expires_at: days(365),
@@ -418,7 +418,7 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
             .put_link(EmailLink {
                 kind: EmailLinkKind::Recovery {
                     user_id: intruder,
-                    owner_email: None,
+                    owner_email: "owner@example.com".to_owned(),
                 },
                 ..link.clone()
             })

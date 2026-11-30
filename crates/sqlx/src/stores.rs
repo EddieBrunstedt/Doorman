@@ -548,7 +548,7 @@ macro_rules! sqlx_stores {
                 .map($crate::common::uuid_from_row)
                 .transpose()?
                 .map($crate::stores::__reexport::UserId);
-            let owner_email: Option<String> =
+            let owner_email: String =
                 row.try_get("owner_email").map_err($crate::common::storage_err)?;
             let new_email: Option<String> =
                 row.try_get("new_email").map_err($crate::common::storage_err)?;

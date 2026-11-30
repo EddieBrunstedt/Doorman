@@ -1,7 +1,7 @@
 CREATE TABLE users (
     id BINARY(16) PRIMARY KEY,
     -- Binary, so the column compares addresses exactly, as every other backend does.
-    email VARCHAR(255) COLLATE utf8mb4_bin UNIQUE,
+    email VARCHAR(255) COLLATE utf8mb4_bin NOT NULL UNIQUE,
     status VARCHAR(32) NOT NULL DEFAULT 'active',
     disabled_at DATETIME(6),
     created_at DATETIME(6) NOT NULL,
@@ -28,7 +28,7 @@ CREATE TABLE email_links (
     token_hash BINARY(32) PRIMARY KEY,
     purpose VARCHAR(32) NOT NULL,
     user_id BINARY(16),
-    owner_email VARCHAR(255),
+    owner_email VARCHAR(255) NOT NULL,
     new_email VARCHAR(255),
     session_id BINARY(16),
     created_at DATETIME(6) NOT NULL,

@@ -17,7 +17,7 @@ async fn signup_registers_a_passkey_and_starts_a_session() {
 
     let (auth, _) = app.signup("Alice@Example.com").await;
 
-    assert_eq!(auth.user.email.as_deref(), Some("alice@example.com"));
+    assert_eq!(auth.user.email, "alice@example.com");
     assert_eq!(auth.user.passkey_count, 1);
     assert!(app.is_authenticated(&auth).await);
 }
@@ -184,7 +184,7 @@ async fn an_email_change_is_requested_and_confirmed() {
         .await;
     assert_eq!(confirm.status, StatusCode::OK);
     let user: UserDto = confirm.json();
-    assert_eq!(user.email.as_deref(), Some("after@example.com"));
+    assert_eq!(user.email, "after@example.com");
 }
 
 #[tokio::test]

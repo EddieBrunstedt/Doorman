@@ -99,16 +99,12 @@ impl UserStore for InMemoryUserStore {
         if state.by_id.contains_key(&user.id) {
             return Err(StorageError::conflict("user with that id already exists"));
         }
-        if let Some(email) = user.email.as_deref()
-            && state.email_to_id.contains_key(email)
-        {
+        if state.email_to_id.contains_key(&user.email) {
             return Err(StorageError::conflict(
                 "user with that email already exists",
             ));
         }
-        if let Some(email) = user.email.clone() {
-            state.email_to_id.insert(email, user.id);
-        }
+        state.email_to_id.insert(user.email.clone(), user.id);
         state.by_id.insert(user.id, user);
         Ok(())
     }
@@ -153,21 +149,17 @@ impl UserStore for InMemoryUserStore {
                 "another user already uses that email",
             ));
         }
-        if let Some(old) = user.email.as_deref() {
-            email_to_id.remove(old);
-        }
+        email_to_id.remove(&user.email);
         email_to_id.insert(email.to_owned(), id);
-        user.email = Some(email.to_owned());
+        user.email = email.to_owned();
         user.updated_at = at;
         Ok(())
     }
 
     async fn delete_user(&self, id: UserId) -> StorageResult<()> {
         let mut state = self.write();
-        if let Some(user) = state.by_id.remove(&id)
-            && let Some(email) = user.email
-        {
-            state.email_to_id.remove(&email);
+        if let Some(user) = state.by_id.remove(&id) {
+            state.email_to_id.remove(&user.email);
         }
         Ok(())
     }
@@ -723,7 +715,7 @@ mod tests {
 
         let user = User {
             id: UserId::new(),
-            email: Some("composite@example.com".into()),
+            email: "composite@example.com".into(),
             status: UserStatus::Active,
             created_at: now,
             updated_at: now,
@@ -788,7 +780,7 @@ mod tests {
         let now = Timestamp::now();
         let user = User {
             id: UserId::new(),
-            email: Some("shared@example.com".into()),
+            email: "shared@example.com".into(),
             status: UserStatus::Active,
             created_at: now,
             updated_at: now,

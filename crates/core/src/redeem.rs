@@ -55,7 +55,7 @@ impl SingleUseSecret for EmailLink {
 
 impl OwnedSecret for EmailLink {
     fn owner_email(&self) -> Option<&str> {
-        self.kind.owner_email()
+        Some(self.kind.owner_email())
     }
 }
 
@@ -175,7 +175,11 @@ impl Redeemer {
             return Err(self.refuse(secret, None, Malformed, actor).await);
         };
         let refusal = match self.records.check_owner(owner).await? {
-            Ok(user) if owner_email.is_none() || user.email == owner_email => {
+            Ok(user)
+                if owner_email
+                    .as_ref()
+                    .is_none_or(|email| *email == user.email) =>
+            {
                 return Ok((user, value));
             }
             Ok(_) => {

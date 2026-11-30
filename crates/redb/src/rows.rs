@@ -66,7 +66,7 @@ impl<'de, B: TryFrom<Vec<u8>>> Deserialize<'de> for Hex<B> {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct UserRow {
     id: Uuid,
-    email: Option<String>,
+    email: String,
     status: String,
     disabled_at: Option<Timestamp>,
     created_at: Timestamp,
@@ -233,7 +233,7 @@ pub(crate) struct EmailLinkRow {
     token_hash: Hex<[u8; 32]>,
     user_id: Option<Uuid>,
     purpose: String,
-    owner_email: Option<String>,
+    owner_email: String,
     new_email: Option<String>,
     session_id: Option<Uuid>,
     created_at: Timestamp,
@@ -254,7 +254,7 @@ impl Stored for EmailLink {
             token_hash: Hex(token_hash.0),
             user_id: kind.user_id().map(|id| id.0),
             purpose: purpose_to_str(kind.purpose()).to_owned(),
-            owner_email: kind.owner_email().map(str::to_owned),
+            owner_email: kind.owner_email().to_owned(),
             new_email: kind.new_email().map(str::to_owned),
             session_id: kind.session_id().map(|id| id.0),
             created_at: *created_at,
@@ -451,7 +451,7 @@ mod tests {
             }),
             User {
                 id: UserId(uuid(USER_ID)),
-                email: Some("user@example.com".to_owned()),
+                email: "user@example.com".to_owned(),
                 status: UserStatus::Active,
                 created_at: at(CREATED),
                 updated_at: at(USED),
@@ -460,7 +460,7 @@ mod tests {
         assert_format(
             json!({
                 "id": USER_ID,
-                "email": null,
+                "email": "disabled@example.com",
                 "status": "disabled",
                 "disabled_at": USED,
                 "created_at": CREATED,
@@ -468,7 +468,7 @@ mod tests {
             }),
             User {
                 id: UserId(uuid(USER_ID)),
-                email: None,
+                email: "disabled@example.com".to_owned(),
                 status: UserStatus::Disabled { at: at(USED) },
                 created_at: at(CREATED),
                 updated_at: at(USED),
@@ -591,7 +591,7 @@ mod tests {
                 token_hash: TokenHash([0xef; 32]),
                 kind: EmailLinkKind::EmailChange {
                     user_id: UserId(uuid(USER_ID)),
-                    owner_email: Some("old@example.com".to_owned()),
+                    owner_email: "old@example.com".to_owned(),
                     new_email: "new@example.com".to_owned(),
                     session_id: SessionId(uuid(SESSION_ID)),
                 },

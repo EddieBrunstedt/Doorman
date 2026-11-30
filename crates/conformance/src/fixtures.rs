@@ -38,7 +38,7 @@ pub(crate) fn dpop(tag: u8) -> SessionTransport {
 pub(crate) fn user(id: UserId, email: &str) -> User {
     User {
         id,
-        email: Some(email.to_string()),
+        email: email.to_string(),
         status: UserStatus::Active,
         created_at: present(),
         updated_at: present(),
@@ -65,7 +65,7 @@ pub(crate) fn recovery_link(raw: &str, user_id: UserId) -> EmailLink {
         token_hash: hash_token(raw),
         kind: EmailLinkKind::Recovery {
             user_id,
-            owner_email: Some(format!("{raw}@example.com")),
+            owner_email: format!("{raw}@example.com"),
         },
         created_at: present(),
         expires_at: days(365),
@@ -77,7 +77,7 @@ pub(crate) fn email_change_link(raw: &str, user_id: UserId) -> EmailLink {
         token_hash: hash_token(raw),
         kind: EmailLinkKind::EmailChange {
             user_id,
-            owner_email: Some(format!("{raw}@example.com")),
+            owner_email: format!("{raw}@example.com"),
             new_email: format!("new-{raw}@example.com"),
             session_id: SessionId::new(),
         },

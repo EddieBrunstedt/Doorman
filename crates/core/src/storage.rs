@@ -103,7 +103,7 @@ impl UserStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct User {
     pub id: UserId,
-    pub email: Option<String>,
+    pub email: String,
     pub status: UserStatus,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -368,11 +368,11 @@ pub enum EmailLinkKind {
     },
     Recovery {
         user_id: UserId,
-        owner_email: Option<String>,
+        owner_email: String,
     },
     EmailChange {
         user_id: UserId,
-        owner_email: Option<String>,
+        owner_email: String,
         new_email: String,
         session_id: SessionId,
     },
@@ -394,11 +394,11 @@ impl EmailLinkKind {
         }
     }
 
-    pub fn owner_email(&self) -> Option<&str> {
+    pub fn owner_email(&self) -> &str {
         match self {
-            Self::Signup { email } => Some(email.as_str()),
+            Self::Signup { email } => email,
             Self::Recovery { owner_email, .. } | Self::EmailChange { owner_email, .. } => {
-                owner_email.as_deref()
+                owner_email
             }
         }
     }

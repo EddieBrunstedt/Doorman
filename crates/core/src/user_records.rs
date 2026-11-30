@@ -155,7 +155,7 @@ impl UserRecords {
         let now = self.now();
         let user = User {
             id,
-            email: Some(email.as_str().to_owned()),
+            email: email.as_str().to_owned(),
             status: UserStatus::Active,
             created_at: now,
             updated_at: now,

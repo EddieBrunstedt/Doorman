@@ -120,7 +120,7 @@ async fn reads_see_every_finished_write_when_the_host_prefers_secondaries() {
     users
         .create_user(User {
             id: user_id,
-            email: Some("alice@example.com".into()),
+            email: "alice@example.com".into(),
             status: UserStatus::Active,
             created_at: now,
             updated_at: now,

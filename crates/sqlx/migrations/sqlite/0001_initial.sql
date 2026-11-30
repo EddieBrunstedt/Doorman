@@ -1,6 +1,6 @@
 CREATE TABLE users (
     id BLOB PRIMARY KEY,
-    email TEXT UNIQUE,
+    email TEXT NOT NULL UNIQUE,
     status TEXT NOT NULL DEFAULT 'active',
     disabled_at TEXT,
     created_at TEXT NOT NULL,
@@ -27,7 +27,7 @@ CREATE TABLE email_links (
     token_hash BLOB PRIMARY KEY,
     purpose TEXT NOT NULL,
     user_id BLOB,
-    owner_email TEXT,
+    owner_email TEXT NOT NULL,
     new_email TEXT,
     session_id BLOB,
     created_at TEXT NOT NULL,

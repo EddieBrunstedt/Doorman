@@ -43,7 +43,7 @@ impl RegistrationSource<'_> {
     // while that address is theirs; a session proves nothing about the address.
     fn owner_email(self) -> Option<String> {
         match self {
-            Self::RecoveryLink(user) => user.email.clone(),
+            Self::RecoveryLink(user) => Some(user.email.clone()),
             Self::Session(_) => None,
         }
     }

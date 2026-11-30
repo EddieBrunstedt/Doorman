@@ -25,7 +25,7 @@ const RECOVERY_TEMPLATE: &str = "http://localhost:3000/recovery?token={token}";
 #[tokio::test]
 async fn signup_login_recovery_round_trip() {
     async fn me(AuthUser(user): AuthUser) -> String {
-        user.email.unwrap_or_else(|| "unknown".to_owned())
+        user.email
     }
 
     // Bound first, so the server knows the origin its DPoP clients send their requests to.

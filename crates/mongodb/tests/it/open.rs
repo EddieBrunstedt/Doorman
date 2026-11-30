@@ -29,7 +29,7 @@ fn user(email: &str) -> User {
     let now = Timestamp::now();
     User {
         id: UserId::new(),
-        email: Some(email.into()),
+        email: email.into(),
         status: UserStatus::Active,
         created_at: now,
         updated_at: now,

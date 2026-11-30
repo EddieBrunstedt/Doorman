@@ -221,7 +221,7 @@ async fn the_user_read_is_fresh_in_every_process() {
         .expect("resolve")
         .expect("a live session");
     let found = other.sessions.find_user(&session).await.expect("find user");
-    assert_eq!(found.email.as_deref(), Some("old@example.com"));
+    assert_eq!(found.email, "old@example.com");
 
     h.session_manager
         .perform(
@@ -242,7 +242,7 @@ async fn the_user_read_is_fresh_in_every_process() {
 
     let found = other.sessions.find_user(&session).await.expect("find user");
     assert_eq!(found.id, user.id);
-    assert_eq!(found.email.as_deref(), Some("new@example.com"));
+    assert_eq!(found.email, "new@example.com");
 }
 
 #[tokio::test]

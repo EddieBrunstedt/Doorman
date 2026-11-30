@@ -807,5 +807,5 @@ fn host_routes(auth: &AuthService) -> Router {
 }
 
 async fn me(AuthUser(user): AuthUser) -> String {
-    user.email.unwrap_or_default()
+    user.email
 }

@@ -65,14 +65,16 @@ impl UserStore for RedbUserStore {
                 if users.get(user_key.as_str()).map_err(db::err)?.is_some() {
                     return Err(StorageError::conflict("user id already exists"));
                 }
-                if let Some(email) = user.email.as_deref() {
-                    if email_guard.get(email).map_err(db::err)?.is_some() {
-                        return Err(StorageError::conflict("email already in use"));
-                    }
-                    email_guard
-                        .insert(email, user_key.as_str())
-                        .map_err(db::err)?;
+                if email_guard
+                    .get(user.email.as_str())
+                    .map_err(db::err)?
+                    .is_some()
+                {
+                    return Err(StorageError::conflict("email already in use"));
                 }
+                email_guard
+                    .insert(user.email.as_str(), user_key.as_str())
+                    .map_err(db::err)?;
                 users
                     .insert(user_key.as_str(), encoded.as_slice())
                     .map_err(db::err)?;
@@ -137,13 +139,11 @@ impl UserStore for RedbUserStore {
             {
                 return Err(StorageError::conflict("email already in use"));
             }
-            if let Some(old) = user.email.as_deref() {
-                email_guard.remove(old).map_err(db::err)?;
-            }
+            email_guard.remove(user.email.as_str()).map_err(db::err)?;
             email_guard
                 .insert(email.as_str(), user_key.as_str())
                 .map_err(db::err)?;
-            user.email = Some(email);
+            user.email = email;
             user.updated_at = at;
             Ok(())
         })
@@ -159,9 +159,7 @@ impl UserStore for RedbUserStore {
 
                 if let Some(guard) = users.remove(key.as_str()).map_err(db::err)? {
                     let user: User = rows::decode(guard.value())?;
-                    if let Some(email) = user.email.as_deref() {
-                        email_guard.remove(email).map_err(db::err)?;
-                    }
+                    email_guard.remove(user.email.as_str()).map_err(db::err)?;
                 }
                 Ok(())
             })

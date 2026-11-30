@@ -62,7 +62,7 @@ async fn email_change_happy_path() {
         .await
         .expect("find user")
         .expect("user present");
-    assert_eq!(pre.email.as_deref(), Some("old@example.com"));
+    assert_eq!(pre.email, "old@example.com");
 
     let token = token_from_email(&confirmation.body_text, USER_URL);
     let mail_before_confirm = h.email.sent().len();
@@ -71,7 +71,7 @@ async fn email_change_happy_path() {
         .confirm_email_change(&token, request_context())
         .await
         .expect("confirm email change");
-    assert_eq!(updated.user.email.as_deref(), Some("new@example.com"));
+    assert_eq!(updated.user.email, "new@example.com");
 
     let sent_after_confirm = h.email.sent();
     let completion_mail = &sent_after_confirm[mail_before_confirm..];
@@ -99,7 +99,7 @@ async fn email_change_happy_path() {
         .await
         .expect("find user")
         .expect("user present");
-    assert_eq!(stored.email.as_deref(), Some("new@example.com"));
+    assert_eq!(stored.email, "new@example.com");
 
     assert!(matches!(
         h.user.confirm_email_change(&token, request_context()).await,
@@ -266,7 +266,7 @@ async fn signup_finish_losing_the_race_to_an_email_change_is_refused() {
     .await;
 
     let updated = confirmed.expect("the confirm lands first");
-    assert_eq!(updated.user.email.as_deref(), Some("wanted@example.com"));
+    assert_eq!(updated.user.email, "wanted@example.com");
     let err = finished.expect_err("the signup that lost the race is refused");
     assert!(matches!(err, Error::InvalidPasskeyChallenge), "{err:?}");
     let owner = h
@@ -447,7 +447,7 @@ async fn confirm_refused_for_disabled_user() {
         .await
         .expect("find user")
         .expect("user present");
-    assert_eq!(stored.email.as_deref(), Some("old@example.com"));
+    assert_eq!(stored.email, "old@example.com");
     assert!(
         !kinds(&h.audit.events())
             .iter()
@@ -717,8 +717,7 @@ async fn ending_a_session_cancels_the_email_change_it_asked_for() {
             .expect("find user")
             .expect("user present");
         assert_eq!(
-            stored.email.as_deref(),
-            Some("alice@example.com"),
+            stored.email, "alice@example.com",
             "{end:?}: email is unchanged",
         );
         assert_eq!(
@@ -775,7 +774,7 @@ async fn revoking_another_session_leaves_the_requesting_sessions_email_change_li
         .confirm_email_change(&link, request_context())
         .await
         .expect("requesting session is still live");
-    assert_eq!(outcome.user.email.as_deref(), Some("alice-new@example.com"));
+    assert_eq!(outcome.user.email, "alice-new@example.com");
     let notice = &h.email.sent()[mail_before..];
     assert_eq!(notice.len(), 1);
     assert_eq!(notice[0].to, "alice@example.com");
@@ -834,7 +833,7 @@ async fn an_email_change_requested_while_its_session_is_revoked_cannot_confirm()
         .await
         .expect("find user")
         .expect("user present");
-    assert_eq!(stored.email.as_deref(), Some("alice@example.com"));
+    assert_eq!(stored.email, "alice@example.com");
 }
 
 #[tokio::test]
@@ -882,5 +881,5 @@ async fn a_later_email_change_request_invalidates_the_prior_link() {
         .confirm_email_change(&second_token, request_context())
         .await
         .expect("the newer email-change link confirms");
-    assert_eq!(outcome.user.email.as_deref(), Some("correct@example.com"));
+    assert_eq!(outcome.user.email, "correct@example.com");
 }

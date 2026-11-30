@@ -50,7 +50,7 @@ async fn seed(stores: &ExpiringStores, tag: &str, expires_at: Timestamp) -> Sess
             token_hash: hash_token(&format!("{tag}-link")),
             kind: EmailLinkKind::Recovery {
                 user_id: UserId::new(),
-                owner_email: None,
+                owner_email: "owner@example.com".to_owned(),
             },
             created_at,
             expires_at,

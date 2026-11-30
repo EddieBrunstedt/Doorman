@@ -87,22 +87,7 @@ impl MongoDb {
     // process that opens the database runs this; one whose options changed fails it.
     async fn build_indexes(&self) -> mongodb::error::Result<()> {
         let collections = [
-            (
-                self.users(),
-                vec![
-                    // Users who haven't given an email hold none, and any number of them may.
-                    IndexModel::builder()
-                        .keys(doc! { "email": 1 })
-                        .options(
-                            IndexOptions::builder()
-                                .name("idx_users_email".to_string())
-                                .unique(true)
-                                .partial_filter_expression(doc! { "email": { "$type": "string" } })
-                                .build(),
-                        )
-                        .build(),
-                ],
-            ),
+            (self.users(), vec![unique("idx_users_email", "email")]),
             (
                 self.sessions(),
                 vec![

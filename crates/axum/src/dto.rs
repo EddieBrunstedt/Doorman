@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserDto {
     pub id: UserId,
-    pub email: Option<String>,
+    pub email: String,
     pub created_at: Timestamp,
     pub passkey_count: u64,
 }
@@ -282,7 +282,7 @@ mod tests {
     fn user_dto() -> UserDto {
         UserDto {
             id: UserId::new(),
-            email: Some("user@example.com".to_string()),
+            email: "user@example.com".to_string(),
             created_at: "2026-01-01T00:00:00Z".parse().expect("valid timestamp"),
             passkey_count: 1,
         }

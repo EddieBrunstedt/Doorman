@@ -80,7 +80,7 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
         token_hash: hash_token("native-expiry-link"),
         kind: EmailLinkKind::Recovery {
             user_id: link_user_id,
-            owner_email: None,
+            owner_email: "owner@example.com".to_owned(),
         },
         created_at: now,
         expires_at: now + SignedDuration::from_mins(30),
@@ -106,7 +106,7 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
         token_hash: hash_token("native-expiry-shorter-link"),
         kind: EmailLinkKind::EmailChange {
             user_id: link_user_id,
-            owner_email: None,
+            owner_email: "owner@example.com".to_owned(),
             new_email: "new@example.com".to_owned(),
             session_id: SessionId::new(),
         },

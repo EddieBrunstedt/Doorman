@@ -32,7 +32,7 @@ pub fn purpose_from_str(raw: &str) -> StorageResult<EmailLinkPurpose> {
 pub fn email_link_kind_from_parts(
     purpose: &str,
     user_id: Option<UserId>,
-    owner_email: Option<String>,
+    owner_email: String,
     new_email: Option<String>,
     session_id: Option<SessionId>,
 ) -> StorageResult<EmailLinkKind> {
@@ -48,10 +48,7 @@ pub fn email_link_kind_from_parts(
                     "signup email link carries email-change fields in storage",
                 ));
             }
-            let email = owner_email.ok_or_else(|| {
-                StorageError::msg("signup email link missing its email in storage")
-            })?;
-            Ok(EmailLinkKind::Signup { email })
+            Ok(EmailLinkKind::Signup { email: owner_email })
         }
         EmailLinkPurpose::Recovery => {
             let user_id = user_id.ok_or_else(|| {

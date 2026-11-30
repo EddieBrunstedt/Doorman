@@ -820,7 +820,7 @@ async fn a_signup_nobody_finishes_leaves_no_user_behind() {
             .confirm_email_change(&token, request_context())
             .await
             .expect("email change completes");
-        assert_eq!(outcome.user.email.as_deref(), Some(target));
+        assert_eq!(outcome.user.email, target);
     }
 }
 

@@ -166,7 +166,7 @@ mod tests {
                 token_hash: TokenHash([4; 32]),
                 kind: EmailLinkKind::Recovery {
                     user_id,
-                    owner_email: None,
+                    owner_email: "owner@example.com".to_owned(),
                 },
                 created_at: now - jiff::SignedDuration::from_hours(2),
                 expires_at: live,

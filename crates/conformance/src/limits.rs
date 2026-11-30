@@ -111,7 +111,7 @@ pub(crate) async fn expiring_hold_values_at_core_limits(stores: &ExpiringStores)
             token_hash: hash_token(&format!("link-at-limits-{i}")),
             kind: EmailLinkKind::EmailChange {
                 user_id,
-                owner_email: Some(longest_email("link-owner", filler)),
+                owner_email: longest_email("link-owner", filler),
                 new_email: longest_email("link-new", filler),
                 session_id,
             },

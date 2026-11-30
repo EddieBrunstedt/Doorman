@@ -112,7 +112,7 @@ pub(crate) async fn users_email_change(stores: &RecordStores) {
         .expect("find new address")
         .expect("new address resolves");
     assert_eq!(changed.id, id);
-    assert_eq!(changed.email.as_deref(), Some("after-change@example.com"));
+    assert_eq!(changed.email, "after-change@example.com");
     assert_eq!(changed.updated_at, at);
     assert!(
         users
@@ -217,10 +217,7 @@ pub(crate) async fn users_field_changes_compose(stores: &RecordStores) {
         .expect("find")
         .expect("present");
     assert_eq!(reread.status, disabled, "email change kept the disable");
-    assert_eq!(
-        reread.email.as_deref(),
-        Some("status-first-new@example.com")
-    );
+    assert_eq!(reread.email, "status-first-new@example.com");
 
     let email_first = UserId::new();
     users
@@ -242,8 +239,7 @@ pub(crate) async fn users_field_changes_compose(stores: &RecordStores) {
         .expect("present");
     assert_eq!(reread.status, disabled);
     assert_eq!(
-        reread.email.as_deref(),
-        Some("email-first-new@example.com"),
+        reread.email, "email-first-new@example.com",
         "disable kept the email change",
     );
 }

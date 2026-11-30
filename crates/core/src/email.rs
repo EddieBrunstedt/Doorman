@@ -588,14 +588,7 @@ impl Mailer {
         what: &'static str,
         render: impl FnOnce(&dyn EmailTemplates) -> EmailContent,
     ) {
-        let Some(raw) = user.email.as_deref() else {
-            tracing::debug!(
-                user_id = %user.id,
-                "{what} email skipped because user has no email"
-            );
-            return;
-        };
-        let Ok(to) = EmailAddress::parse(raw) else {
+        let Ok(to) = EmailAddress::parse(&user.email) else {
             tracing::error!(
                 user_id = %user.id,
                 "{what} email skipped because stored email address is invalid"
@@ -790,7 +783,7 @@ mod tests {
         let now = jiff::Timestamp::now();
         let user = User {
             id: UserId::new(),
-            email: Some("a@example.com, b@example.net".to_owned()),
+            email: "a@example.com, b@example.net".to_owned(),
             status: UserStatus::Active,
             created_at: now,
             updated_at: now,

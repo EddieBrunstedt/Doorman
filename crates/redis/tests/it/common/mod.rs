@@ -142,7 +142,7 @@ pub fn link(user_id: UserId, token: &str) -> EmailLink {
         token_hash: hash_token(token),
         kind: EmailLinkKind::Recovery {
             user_id,
-            owner_email: None,
+            owner_email: "owner@example.com".to_owned(),
         },
         created_at: Timestamp::now(),
         expires_at: Timestamp::now() + SignedDuration::from_hours(1),

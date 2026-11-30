@@ -114,7 +114,7 @@ pub(crate) async fn email_link_email_change_payload(stores: &ExpiringStores) {
         token_hash: hash,
         kind: EmailLinkKind::EmailChange {
             user_id,
-            owner_email: Some("old-address@example.com".to_string()),
+            owner_email: "old-address@example.com".to_string(),
             new_email: "new-address@example.com".to_string(),
             session_id,
         },

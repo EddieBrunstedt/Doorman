@@ -153,9 +153,7 @@ pub(crate) fn user_to_doc(user: &User) -> Document {
         "created_at": to_bson_dt(user.created_at),
         "updated_at": to_bson_dt(user.updated_at),
     };
-    if let Some(email) = &user.email {
-        doc.insert("email", email.clone());
-    }
+    doc.insert("email", user.email.clone());
     doc.insert("status", user_status_to_str(&user.status));
     if let Some(ts) = user.status.disabled_at() {
         doc.insert("disabled_at", to_bson_dt(ts));
@@ -167,7 +165,7 @@ pub(crate) fn user_from_doc(doc: &Document) -> StorageResult<User> {
     let status = user_status_from_parts(&get_str(doc, "status")?, get_opt_dt(doc, "disabled_at")?)?;
     Ok(User {
         id: UserId(get_uuid(doc, "_id")?),
-        email: get_opt_str(doc, "email")?,
+        email: get_str(doc, "email")?,
         status,
         created_at: get_dt(doc, "created_at")?,
         updated_at: get_dt(doc, "updated_at")?,
@@ -232,9 +230,7 @@ pub(crate) fn email_link_to_doc(token: &EmailLink) -> Document {
     if let Some(user_id) = token.user_id() {
         doc.insert("user_id", user_id.0.to_string());
     }
-    if let Some(email) = token.kind.owner_email() {
-        doc.insert("owner_email", email.to_owned());
-    }
+    doc.insert("owner_email", token.kind.owner_email());
     if let Some(email) = token.kind.new_email() {
         doc.insert("new_email", email.to_owned());
     }
@@ -247,7 +243,7 @@ pub(crate) fn email_link_to_doc(token: &EmailLink) -> Document {
 pub(crate) fn email_link_from_doc(doc: &Document) -> StorageResult<EmailLink> {
     let purpose = get_str(doc, "purpose")?;
     let user_id = get_opt_uuid(doc, "user_id")?.map(UserId);
-    let owner_email = get_opt_str(doc, "owner_email")?;
+    let owner_email = get_str(doc, "owner_email")?;
     let new_email = get_opt_str(doc, "new_email")?;
     let session_id = get_opt_uuid(doc, "session_id")?.map(SessionId);
     Ok(EmailLink {

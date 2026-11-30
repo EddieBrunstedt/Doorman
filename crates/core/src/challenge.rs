@@ -197,7 +197,7 @@ impl PasskeyChallenges {
             }
         }
 
-        let display_name = display_name_for(user);
+        let display_name = user.email.as_str();
         let existing = self.passkeys.list_passkeys_for_user(user_id).await?;
         let exclude = if existing.is_empty() {
             None
@@ -212,7 +212,7 @@ impl PasskeyChallenges {
 
         let (mut ccr, state) = self
             .webauthn
-            .start_passkey_registration(user_id.0, &display_name, &display_name, exclude)
+            .start_passkey_registration(user_id.0, display_name, display_name, exclude)
             .map_err(|e| Error::Webauthn(e.to_string()))?;
         require_discoverable_credential(&mut ccr)?;
         let state = RegistrationChallengeState { session_id, state };
@@ -449,10 +449,6 @@ impl PasskeyChallenges {
         }
         Ok(PendingAssertion::Reauth { user_id, state })
     }
-}
-
-fn display_name_for(user: &User) -> String {
-    user.email.clone().unwrap_or_else(|| user.id.to_string())
 }
 
 fn require_discoverable_credential(ccr: &mut CreationChallengeResponse) -> Result<()> {
