@@ -1,16 +1,16 @@
 use std::sync::Arc;
 
-use crate::audit::{Actor, RedemptionFailureReason};
+use crate::audit::{Actor, RedemptionFailureReason, SecretKind};
 use crate::clock::Clock;
 use crate::context::CoreDeps;
 use crate::email::EmailAddress;
 use crate::error::{Error, Result};
 use crate::lifetime::Lifetime;
-use crate::redeem::{OwnedSecret, Redeemer, SingleUseSecret};
+use crate::redeem::{Redeemer, SingleUseSecret};
 use crate::session::SessionContext;
 use crate::session_records::SessionRecords;
 use crate::storage::{
-    EmailLink, EmailLinkPurpose, EmailLinkStore, SessionId, TokenHash, User, UserId,
+    EmailLink, EmailLinkKind, EmailLinkPurpose, EmailLinkStore, SessionId, TokenHash, User, UserId,
 };
 use crate::token::{generate_token, hash_token};
 use crate::user_records::{OwnerRefusal, UserRecords, owner_refusal};
@@ -96,15 +96,56 @@ impl EmailLinks {
         }
     }
 
-    pub(crate) async fn issue(
+    pub(crate) async fn issue_signup(&self, email: &EmailAddress) -> Result<String> {
+        let now = self.clock.now();
+        let expires_at = self.lifetime.ends(now);
+        let (token, token_hash) = generate_token()?;
+        self.links
+            .put_link(EmailLink {
+                token_hash,
+                kind: EmailLinkKind::Signup {
+                    email: email.as_str().to_owned(),
+                },
+                created_at: now,
+                expires_at,
+            })
+            .await?;
+        Ok(self.template.link(&token))
+    }
+
+    pub(crate) async fn issue_recovery(&self, owner: &User) -> Result<Issued> {
+        self.issue_owned(
+            owner,
+            EmailLinkKind::Recovery {
+                user_id: owner.id,
+                owner_email: owner.email.clone(),
+            },
+        )
+        .await
+    }
+
+    pub(crate) async fn issue_email_change(
         &self,
         owner: &User,
-        new_email: Option<&EmailAddress>,
-        session_id: Option<SessionId>,
+        new_email: &EmailAddress,
+        session_id: SessionId,
     ) -> Result<Issued> {
+        self.issue_owned(
+            owner,
+            EmailLinkKind::EmailChange {
+                user_id: owner.id,
+                owner_email: owner.email.clone(),
+                new_email: new_email.as_str().to_owned(),
+                session_id,
+            },
+        )
+        .await
+    }
+
+    async fn issue_owned(&self, owner: &User, kind: EmailLinkKind) -> Result<Issued> {
         // Redemption checks the owner again, since they can change once the link is out; this
         // check only keeps a link that could never redeem from being written.
-        if let Some(refusal) = owner_refusal(owner, EmailLink::signup_stage(self.purpose)) {
+        if let Some(refusal) = owner_refusal(owner) {
             return Ok(Issued::Refused(refusal));
         }
         let now = self.clock.now();
@@ -113,11 +154,7 @@ impl EmailLinks {
         self.links
             .replace_link(EmailLink {
                 token_hash,
-                user_id: owner.id,
-                purpose: self.purpose,
-                owner_email: owner.email.clone(),
-                new_email: new_email.map(|address| address.as_str().to_owned()),
-                session_id,
+                kind,
                 created_at: now,
                 expires_at,
             })
@@ -132,11 +169,15 @@ impl EmailLinks {
         }
     }
 
-    // Replaces any prior link for this user and purpose without handing out a token, then discards
-    // the placeholder row. Used when a request is suppressed silently so a caller cannot probe it
-    // by testing whether an earlier link still redeems.
-    pub(crate) async fn clear(&self, owner: &User) -> Result<Option<OwnerRefusal>> {
-        if let Some(refusal) = owner_refusal(owner, EmailLink::signup_stage(self.purpose)) {
+    // Replaces any prior email-change link for this user without handing out a token, then
+    // discards the placeholder row. Used when a request is suppressed silently so a caller cannot
+    // probe it by testing whether an earlier link still redeems.
+    pub(crate) async fn clear_email_change(
+        &self,
+        owner: &User,
+        session_id: SessionId,
+    ) -> Result<Option<OwnerRefusal>> {
+        if let Some(refusal) = owner_refusal(owner) {
             return Ok(Some(refusal));
         }
         let now = self.clock.now();
@@ -145,11 +186,12 @@ impl EmailLinks {
         self.links
             .replace_link(EmailLink {
                 token_hash,
-                user_id: owner.id,
-                purpose: self.purpose,
-                owner_email: owner.email.clone(),
-                new_email: None,
-                session_id: None,
+                kind: EmailLinkKind::EmailChange {
+                    user_id: owner.id,
+                    owner_email: owner.email.clone(),
+                    new_email: String::new(),
+                    session_id,
+                },
                 created_at: now,
                 expires_at,
             })
@@ -167,27 +209,57 @@ impl EmailLinks {
         }
     }
 
-    pub(crate) async fn redeem(
+    pub(crate) async fn redeem_signup(
         &self,
         token: &str,
         context: &SessionContext,
-    ) -> Result<(User, Option<EmailAddress>)> {
+    ) -> Result<EmailAddress> {
+        let taken = self.links.redeem_link(&hash_token(token)).await?;
+        let actor = Actor::from(context);
+        self.redeemer
+            .check(taken, EmailLinkPurpose::Signup, None, signup_email, &actor)
+            .await
+    }
+
+    pub(crate) async fn redeem_recovery(
+        &self,
+        token: &str,
+        context: &SessionContext,
+    ) -> Result<User> {
+        let taken = self.links.redeem_link(&hash_token(token)).await?;
+        let actor = Actor::from(context);
+        let (user, ()) = self
+            .redeemer
+            .check_owned(taken, EmailLinkPurpose::Recovery, |_| Ok(()), &actor)
+            .await?;
+        tracing::Span::current().record("user_id", tracing::field::display(user.id));
+        Ok(user)
+    }
+
+    pub(crate) async fn redeem_email_change(
+        &self,
+        token: &str,
+        context: &SessionContext,
+    ) -> Result<(User, EmailAddress)> {
         let taken = self.links.redeem_link(&hash_token(token)).await?;
         let actor = Actor::from(context);
         let (user, (new_email, session_id)) = self
             .redeemer
-            .check_owned(taken, self.purpose, carried_payload, &actor)
+            .check_owned(
+                taken,
+                EmailLinkPurpose::EmailChange,
+                email_change_payload,
+                &actor,
+            )
             .await?;
         tracing::Span::current().record("user_id", tracing::field::display(user.id));
         // An email-change link outlives neither the revocation nor the expiry of the session
         // that requested it.
-        if let Some(session_id) = session_id
-            && !self.sessions.is_live(user.id, session_id).await?
-        {
+        if !self.sessions.is_live(user.id, session_id).await? {
             return Err(self
                 .redeemer
                 .refuse(
-                    EmailLink::secret(self.purpose),
+                    EmailLink::secret(EmailLinkPurpose::EmailChange),
                     Some(user.id),
                     RedemptionFailureReason::SessionEnded,
                     &actor,
@@ -195,6 +267,17 @@ impl EmailLinks {
                 .await);
         }
         Ok((user, new_email))
+    }
+
+    pub(crate) async fn refuse_signup_finished(&self, context: &SessionContext) -> Error {
+        self.redeemer
+            .refuse(
+                SecretKind::SignupLink,
+                None,
+                RedemptionFailureReason::SignupFinished,
+                &Actor::from(context),
+            )
+            .await
     }
 
     // For a refusal that comes once the link is redeemed, so it is audited as the redemption's.
@@ -210,20 +293,24 @@ impl EmailLinks {
     }
 }
 
-// Only an email-change link carries the target address and the requesting session.
-fn carried_payload(link: EmailLink) -> Result<(Option<EmailAddress>, Option<SessionId>)> {
-    let new_email = match (link.purpose, link.new_email) {
-        (EmailLinkPurpose::EmailChange, None) => {
-            return Err(Error::Internal(
-                "email-change link carries no new email".to_string(),
-            ));
-        }
-        (_, new_email) => new_email.as_deref().map(EmailAddress::parse).transpose()?,
-    };
-    if link.purpose == EmailLinkPurpose::EmailChange && link.session_id.is_none() {
-        return Err(Error::Internal(
-            "email-change link carries no session".to_string(),
-        ));
+fn signup_email(link: EmailLink) -> Result<EmailAddress> {
+    match link.kind {
+        EmailLinkKind::Signup { email } => EmailAddress::parse(&email),
+        _ => Err(Error::Internal(
+            "signup link carries non-signup payload".to_string(),
+        )),
     }
-    Ok((new_email, link.session_id))
+}
+
+fn email_change_payload(link: EmailLink) -> Result<(EmailAddress, SessionId)> {
+    match link.kind {
+        EmailLinkKind::EmailChange {
+            new_email,
+            session_id,
+            ..
+        } => Ok((EmailAddress::parse(&new_email)?, session_id)),
+        _ => Err(Error::Internal(
+            "email-change link carries non-email-change payload".to_string(),
+        )),
+    }
 }

@@ -11,6 +11,7 @@ use doorman_core::session::{
 use doorman_core::storage::{SessionStore, SessionTransport, User, UserId, UserStatus, UserStore};
 use doorman_test_support::{DpopClient, dpop_origin, lifetime, request_context};
 use jiff::SignedDuration;
+use uuid::Uuid;
 use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential};
 
 use crate::common::{
@@ -440,15 +441,13 @@ async fn ready_to_finish(h: &Harness, issuer: Issuer, email: &str) -> (UserId, F
                 .expect("link queued");
             let started =
                 redeem_emailed_link(h, issuer, &token_from_email(&link.body_text, url)).await;
-            let user = h
-                .users
-                .find_user_by_email(email)
-                .await
-                .expect("find user")
-                .expect("user exists");
+            let user_id = UserId(
+                Uuid::from_slice(started.options.public_key.user.id.as_ref())
+                    .expect("registration user handle is a UUID"),
+            );
             let attestation = wa.do_registration(started.options);
             (
-                user.id,
+                user_id,
                 Finish::Registration(issuer, started.challenge_id, attestation),
             )
         }

@@ -94,7 +94,7 @@ impl<R: Expiring> Table<R> {
     }
 
     pub(crate) async fn insert(&self, row: &R) -> StorageResult<Insert> {
-        if matches!(R::FAMILY.ownership, Ownership::Field) {
+        if matches!(R::FAMILY.ownership, Ownership::Field) && row.owner().is_some() {
             return Err(StorageError::msg(
                 "a row owned by field is written with replace",
             ));

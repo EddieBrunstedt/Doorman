@@ -6,15 +6,17 @@ use crate::audit::{AuditDispatch, AuditEventKind, RecoveryFailureReason};
 use crate::background::BackgroundTasks;
 use crate::context::CoreDeps;
 use crate::email::{EmailAddress, Mailer};
-use crate::email_link::{Issued, LinkTemplate};
-use crate::email_link_registration::{EmailLinkRegistration, RegistrationLink};
+use crate::email_link::{EmailLinks, Issued, LinkTemplate};
 use crate::error::Result;
 use crate::lifetime::Lifetime;
 use crate::passkey::{RegistrationOutcome, StartedRegistration};
-use crate::passkey_registration::PasskeyRegistrations;
+use crate::passkey_registration::{
+    PasskeyRegistrations, RegisteredPasskey, RegistrationFinish, RegistrationSource,
+};
 use crate::rate_limit::{Attempt, RateLimitEnforcer};
 use crate::security_notice::{SecurityNotice, SecurityNotices};
 use crate::session::{RequestTransport, SessionContext};
+use crate::storage::{EmailLinkPurpose, PasskeySummary};
 use crate::user_records::{OwnerRefusal, UserRecords};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -68,7 +70,8 @@ impl Default for RecoveryConfig {
 #[derive(Clone)]
 pub struct RecoveryManager {
     records: UserRecords,
-    registration: EmailLinkRegistration,
+    links: EmailLinks,
+    registrations: PasskeyRegistrations,
     background: BackgroundTasks,
     mailer: Mailer,
     notices: SecurityNotices,
@@ -85,13 +88,13 @@ impl RecoveryManager {
     ) -> Self {
         Self {
             records: UserRecords::new(deps),
-            registration: EmailLinkRegistration::new(
+            links: EmailLinks::new(
                 deps,
-                registrations,
-                RegistrationLink::Recovery,
+                EmailLinkPurpose::Recovery,
                 template,
                 config.token_lifetime,
             ),
+            registrations,
             background: deps.background.clone(),
             mailer: deps.mailer.clone(),
             notices: deps.notices.clone(),
@@ -148,7 +151,7 @@ impl RecoveryManager {
         };
         tracing::Span::current().record("user_id", tracing::field::display(user.id));
 
-        let url = match self.registration.issue_link(&user).await {
+        let url = match self.links.issue_recovery(&user).await {
             Ok(Issued::Link(url)) => url,
             Ok(Issued::Refused(refusal)) => {
                 let reason = match refusal {
@@ -157,9 +160,6 @@ impl RecoveryManager {
                     OwnerRefusal::UserDisabled | OwnerRefusal::UserNotFound => {
                         RecoveryFailureReason::UserDisabled
                     }
-                    // There is no access to regain until signup has finished; a signup link
-                    // finishes it.
-                    OwnerRefusal::WrongSignupStage => RecoveryFailureReason::SignupUnfinished,
                 };
                 self.audit
                     .emit(
@@ -204,7 +204,27 @@ impl RecoveryManager {
         token: &str,
         context: SessionContext,
     ) -> Result<StartedRegistration> {
-        self.registration.redeem(token, context).await
+        let user = self.links.redeem_recovery(token, &context).await?;
+        self.registrations.invalidate_pending(user.id).await?;
+        let started = match self
+            .registrations
+            .start(RegistrationSource::RecoveryLink(&user))
+            .await?
+        {
+            Ok(started) => started,
+            // The owner changed after the link was checked, so the link is refused as if the
+            // change had come first.
+            Err(refusal) => return Err(self.links.refuse_owner(user.id, refusal, &context).await),
+        };
+
+        self.audit
+            .emit(
+                &context,
+                AuditEventKind::RecoveryLinkRedeemed { user_id: user.id },
+            )
+            .await;
+        tracing::info!(outcome = "redeemed", "recovery email link redeemed");
+        Ok(started)
     }
 
     #[tracing::instrument(
@@ -219,8 +239,44 @@ impl RecoveryManager {
         transport: RequestTransport,
         context: SessionContext,
     ) -> Result<RegistrationOutcome> {
-        self.registration
-            .finish(challenge_id, response, name, transport, context)
-            .await
+        let transport = self.records.check_transport(&transport)?;
+        let RegisteredPasskey {
+            user,
+            passkey,
+            passkey_count,
+        } = self
+            .registrations
+            .finish(
+                challenge_id,
+                response,
+                name,
+                RegistrationFinish::RecoveryLink(&context),
+            )
+            .await?;
+        // A registration started since the link was redeemed may belong to whoever holds a lost
+        // passkey or a stolen session, so it must not outlive the one the link started.
+        self.registrations.invalidate_pending(user.id).await?;
+        let session = self
+            .records
+            .issue_session(&passkey, transport, context.clone())
+            .await?;
+        self.audit
+            .emit(
+                &context,
+                AuditEventKind::LoginSucceeded { user_id: user.id },
+            )
+            .await;
+        // The recovery-completed notice already says a new passkey was registered.
+        self.notices
+            .send(&user, SecurityNotice::RecoveryCompleted)
+            .await;
+
+        tracing::info!(outcome = "succeeded", "recovery registration finished");
+        Ok(RegistrationOutcome {
+            user,
+            passkey_count,
+            session,
+            passkey: PasskeySummary::from(passkey),
+        })
     }
 }

@@ -1,7 +1,7 @@
 use doorman_core::encoding::{
     authentication_purpose_from_str, authentication_purpose_to_str, client_ip_from_str,
-    purpose_from_str, purpose_to_str, registration_purpose_from_str, registration_purpose_to_str,
-    session_transport_from_parts, session_transport_to_str,
+    email_link_kind_from_parts, purpose_to_str, registration_purpose_from_str,
+    registration_purpose_to_str, session_transport_from_parts, session_transport_to_str,
 };
 use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::storage::{
@@ -130,7 +130,7 @@ impl Stored for Session {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct EmailLinkRow {
     token_hash: Hex<[u8; 32]>,
-    user_id: Uuid,
+    user_id: Option<Uuid>,
     purpose: String,
     owner_email: Option<String>,
     new_email: Option<String>,
@@ -145,21 +145,17 @@ impl Stored for EmailLink {
     fn to_row(&self) -> EmailLinkRow {
         let EmailLink {
             token_hash,
-            user_id,
-            purpose,
-            owner_email,
-            new_email,
-            session_id,
+            kind,
             created_at,
             expires_at,
         } = self;
         EmailLinkRow {
             token_hash: Hex(token_hash.0),
-            user_id: user_id.0,
-            purpose: purpose_to_str(*purpose).to_owned(),
-            owner_email: owner_email.clone(),
-            new_email: new_email.clone(),
-            session_id: session_id.map(|id| id.0),
+            user_id: kind.user_id().map(|id| id.0),
+            purpose: purpose_to_str(kind.purpose()).to_owned(),
+            owner_email: kind.owner_email().map(str::to_owned),
+            new_email: kind.new_email().map(str::to_owned),
+            session_id: kind.session_id().map(|id| id.0),
             created_at: *created_at,
             expires_at: *expires_at,
         }
@@ -168,11 +164,13 @@ impl Stored for EmailLink {
     fn from_row(row: EmailLinkRow) -> StorageResult<Self> {
         Ok(EmailLink {
             token_hash: TokenHash(row.token_hash.0),
-            user_id: UserId(row.user_id),
-            purpose: purpose_from_str(&row.purpose)?,
-            owner_email: row.owner_email,
-            new_email: row.new_email,
-            session_id: row.session_id.map(SessionId),
+            kind: email_link_kind_from_parts(
+                &row.purpose,
+                row.user_id.map(UserId),
+                row.owner_email,
+                row.new_email,
+                row.session_id.map(SessionId),
+            )?,
             created_at: row.created_at,
             expires_at: row.expires_at,
         })
@@ -301,7 +299,7 @@ mod tests {
     use std::fmt::Debug;
 
     use doorman_core::storage::{
-        AuthenticationPurpose, EmailLinkPurpose, RegistrationPurpose, SessionTransport,
+        AuthenticationPurpose, EmailLinkKind, RegistrationPurpose, SessionTransport,
     };
     use serde_json::{Value, json};
 
@@ -406,6 +404,26 @@ mod tests {
         assert_format(
             json!({
                 "token_hash": "ef".repeat(32),
+                "user_id": null,
+                "purpose": "signup",
+                "owner_email": "new@example.com",
+                "new_email": null,
+                "session_id": null,
+                "created_at": CREATED,
+                "expires_at": EXPIRES,
+            }),
+            EmailLink {
+                token_hash: TokenHash([0xef; 32]),
+                kind: EmailLinkKind::Signup {
+                    email: "new@example.com".to_owned(),
+                },
+                created_at: at(CREATED),
+                expires_at: at(EXPIRES),
+            },
+        );
+        assert_format(
+            json!({
+                "token_hash": "ef".repeat(32),
                 "user_id": USER_ID,
                 "purpose": "email_change",
                 "owner_email": "old@example.com",
@@ -416,11 +434,12 @@ mod tests {
             }),
             EmailLink {
                 token_hash: TokenHash([0xef; 32]),
-                user_id: UserId(uuid(USER_ID)),
-                purpose: EmailLinkPurpose::EmailChange,
-                owner_email: Some("old@example.com".to_owned()),
-                new_email: Some("new@example.com".to_owned()),
-                session_id: Some(SessionId(uuid(SESSION_ID))),
+                kind: EmailLinkKind::EmailChange {
+                    user_id: UserId(uuid(USER_ID)),
+                    owner_email: Some("old@example.com".to_owned()),
+                    new_email: "new@example.com".to_owned(),
+                    session_id: SessionId(uuid(SESSION_ID)),
+                },
                 created_at: at(CREATED),
                 expires_at: at(EXPIRES),
             },

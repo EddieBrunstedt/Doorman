@@ -87,7 +87,6 @@ pub struct CountingUserStore {
     reads: AtomicUsize,
     create_hold: Mutex<Option<(Arc<Barrier>, usize)>>,
     next_create_hold: WriteHold,
-    signup_mark_hold: WriteHold,
     delete_hold: WriteHold,
 }
 
@@ -108,10 +107,6 @@ impl CountingUserStore {
 
     pub fn hold_next_user_create(&self) -> Arc<Barrier> {
         self.next_create_hold.hold_next()
-    }
-
-    pub fn hold_next_signup_mark(&self) -> Arc<Barrier> {
-        self.signup_mark_hold.hold_next()
     }
 
     pub fn hold_next_user_delete(&self) -> Arc<Barrier> {
@@ -157,11 +152,6 @@ impl UserStore for CountingUserStore {
 
     async fn set_user_email(&self, id: UserId, email: &str, at: Timestamp) -> StorageResult<()> {
         self.inner.set_user_email(id, email, at).await
-    }
-
-    async fn mark_signed_up(&self, id: UserId, at: Timestamp) -> StorageResult<()> {
-        self.signup_mark_hold.pass().await;
-        self.inner.mark_signed_up(id, at).await
     }
 
     async fn delete_user(&self, id: UserId) -> StorageResult<()> {
@@ -370,6 +360,11 @@ impl HeldEmailLinkStore {
 
 #[async_trait]
 impl EmailLinkStore for HeldEmailLinkStore {
+    async fn put_link(&self, link: EmailLink) -> StorageResult<()> {
+        self.write_hold.pass().await;
+        self.inner.put_link(link).await
+    }
+
     async fn replace_link(&self, link: EmailLink) -> StorageResult<()> {
         self.write_hold.pass().await;
         self.inner.replace_link(link).await
@@ -657,7 +652,6 @@ impl HarnessBuilder {
             reads: AtomicUsize::new(0),
             create_hold: Mutex::new(None),
             next_create_hold: WriteHold::default(),
-            signup_mark_hold: WriteHold::default(),
             delete_hold: WriteHold::default(),
         });
         let session_store = Arc::new(CountingSessionStore {
@@ -804,7 +798,6 @@ pub async fn make_user(h: &Harness, email: &str) -> User {
     let user = User {
         id: UserId::new(),
         email: Some(email.to_ascii_lowercase()),
-        signed_up_at: Some(now),
         status: UserStatus::Active,
         created_at: now,
         updated_at: now,

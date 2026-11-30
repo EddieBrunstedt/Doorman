@@ -34,20 +34,6 @@ pub(crate) async fn users_round_trip(stores: &RecordStores) {
         "duplicate email should error",
     );
 
-    users
-        .mark_signed_up(id, days(31))
-        .await
-        .expect("mark signed up");
-    let signed_up = User {
-        signed_up_at: Some(days(31)),
-        updated_at: days(31),
-        ..record
-    };
-    assert_eq!(
-        users.find_user_by_id(id).await.expect("find updated"),
-        Some(signed_up.clone()),
-    );
-
     let disabled_at = days(45);
     users
         .set_user_status(id, UserStatus::Disabled { at: disabled_at }, disabled_at)
@@ -56,7 +42,7 @@ pub(crate) async fn users_round_trip(stores: &RecordStores) {
     let disabled = User {
         status: UserStatus::Disabled { at: disabled_at },
         updated_at: disabled_at,
-        ..signed_up
+        ..record
     };
     let reread = users
         .find_user_by_id(id)
@@ -114,10 +100,6 @@ pub(crate) async fn users_email_change(stores: &RecordStores) {
         .create_user(user(other, "taken@example.com"))
         .await
         .expect("create other");
-    users
-        .mark_signed_up(id, days(58))
-        .await
-        .expect("mark signed up");
 
     let at = days(59);
     users
@@ -131,11 +113,6 @@ pub(crate) async fn users_email_change(stores: &RecordStores) {
         .expect("new address resolves");
     assert_eq!(changed.id, id);
     assert_eq!(changed.email.as_deref(), Some("after-change@example.com"));
-    assert_eq!(
-        changed.signed_up_at,
-        Some(days(58)),
-        "an email change keeps signup finished",
-    );
     assert_eq!(changed.updated_at, at);
     assert!(
         users
@@ -287,11 +264,6 @@ pub(crate) async fn users_setters_refuse_missing_user(stores: &RecordStores) {
             .await,
         StorageErrorKind::NotFound,
         "email of a missing user",
-    );
-    assert_refused(
-        users.mark_signed_up(missing, days(120)).await,
-        StorageErrorKind::NotFound,
-        "mark a missing user signed up",
     );
     assert!(
         users

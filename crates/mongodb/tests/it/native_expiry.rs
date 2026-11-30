@@ -1,6 +1,6 @@
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
-    AuthenticationPurpose, DpopProofId, EmailLink, EmailLinkPurpose, RegistrationPurpose, Session,
+    AuthenticationPurpose, DpopProofId, EmailLink, EmailLinkKind, RegistrationPurpose, Session,
     SessionId, SessionTransport, StoredPasskeyAuthentication, StoredPasskeyRegistration,
     UsedDpopProof, UserId,
 };
@@ -114,13 +114,13 @@ async fn every_row_expires_at_its_deadline() {
         "the slid deadline is a date the expiry index reads",
     );
 
+    let link_user_id = UserId::new();
     let link = EmailLink {
         token_hash: hash_token("native-expiry-link"),
-        user_id: UserId::new(),
-        purpose: EmailLinkPurpose::Signup,
-        owner_email: None,
-        new_email: None,
-        session_id: None,
+        kind: EmailLinkKind::Recovery {
+            user_id: link_user_id,
+            owner_email: None,
+        },
         created_at: now,
         expires_at: now + SignedDuration::from_mins(30),
     };
@@ -133,7 +133,7 @@ async fn every_row_expires_at_its_deadline() {
         stored_expires_at(
             &db,
             "email_links",
-            doc! { "user_id": link.user_id.0.to_string() },
+            doc! { "user_id": link_user_id.0.to_string() },
         )
         .await,
         bson_date(link.expires_at),

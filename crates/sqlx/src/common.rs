@@ -13,6 +13,16 @@ pub(crate) fn storage_err(e: sqlx::Error) -> StorageError {
     }
 }
 
+#[cfg(feature = "mysql")]
+pub(crate) fn is_mysql_deadlock(e: &sqlx::Error) -> bool {
+    e.as_database_error()
+        .is_some_and(|db| matches!(db.code().as_deref(), Some("1213" | "40001")))
+}
+
+pub(crate) fn new_row_id_bytes() -> Vec<u8> {
+    Uuid::new_v4().as_bytes().to_vec()
+}
+
 #[cfg(feature = "sqlite")]
 pub(crate) fn ph_sqlite(sql: &'static str) -> Cow<'static, str> {
     Cow::Borrowed(sql)
@@ -211,7 +221,7 @@ pub(crate) fn uuid_from_row(b: Vec<u8>) -> StorageResult<Uuid> {
 
 pub(crate) use doorman_core::encoding::{
     aaguid_from_str, aaguid_to_str, authentication_purpose_from_str, authentication_purpose_to_str,
-    client_ip_from_str, purpose_from_str, purpose_to_str, registration_purpose_from_str,
+    client_ip_from_str, email_link_kind_from_parts, purpose_to_str, registration_purpose_from_str,
     registration_purpose_to_str, session_transport_from_parts, session_transport_to_str,
     transports_from_str, transports_to_str,
 };

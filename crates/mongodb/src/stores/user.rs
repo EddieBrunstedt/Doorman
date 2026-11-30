@@ -82,16 +82,6 @@ impl UserStore for MongoUserStore {
         self.update(id, update).await
     }
 
-    async fn mark_signed_up(&self, id: UserId, at: Timestamp) -> StorageResult<()> {
-        let update = doc! {
-            "$set": {
-                "signed_up_at": model::to_bson_dt(at),
-                "updated_at": model::to_bson_dt(at),
-            }
-        };
-        self.update(id, update).await
-    }
-
     async fn delete_user(&self, id: UserId) -> StorageResult<()> {
         let filter = doc! { "_id": model::user_id_str(id) };
         self.coll.delete_one(filter).await.map_err(err)?;

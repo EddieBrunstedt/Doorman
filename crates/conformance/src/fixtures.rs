@@ -1,8 +1,8 @@
 use doorman_core::error::{StorageErrorKind, StorageResult};
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
-    EmailLink, EmailLinkPurpose, JwkThumbprint, SessionTransport, StoredPasskey, User, UserId,
-    UserStatus,
+    EmailLink, EmailLinkKind, JwkThumbprint, SessionId, SessionTransport, StoredPasskey, User,
+    UserId, UserStatus,
 };
 use jiff::{SignedDuration, Timestamp};
 
@@ -39,7 +39,6 @@ pub(crate) fn user(id: UserId, email: &str) -> User {
     User {
         id,
         email: Some(email.to_string()),
-        signed_up_at: None,
         status: UserStatus::Active,
         created_at: present(),
         updated_at: present(),
@@ -50,14 +49,38 @@ pub(crate) const RACERS: usize = 64;
 
 pub(crate) const REVOKE_ROUNDS: usize = 8;
 
-pub(crate) fn link(raw: &str, user_id: UserId, purpose: EmailLinkPurpose) -> EmailLink {
+pub(crate) fn signup_link(raw: &str, email: &str) -> EmailLink {
     EmailLink {
         token_hash: hash_token(raw),
-        user_id,
-        purpose,
-        owner_email: Some(format!("{raw}@example.com")),
-        new_email: None,
-        session_id: None,
+        kind: EmailLinkKind::Signup {
+            email: email.to_owned(),
+        },
+        created_at: present(),
+        expires_at: days(365),
+    }
+}
+
+pub(crate) fn recovery_link(raw: &str, user_id: UserId) -> EmailLink {
+    EmailLink {
+        token_hash: hash_token(raw),
+        kind: EmailLinkKind::Recovery {
+            user_id,
+            owner_email: Some(format!("{raw}@example.com")),
+        },
+        created_at: present(),
+        expires_at: days(365),
+    }
+}
+
+pub(crate) fn email_change_link(raw: &str, user_id: UserId) -> EmailLink {
+    EmailLink {
+        token_hash: hash_token(raw),
+        kind: EmailLinkKind::EmailChange {
+            user_id,
+            owner_email: Some(format!("{raw}@example.com")),
+            new_email: format!("new-{raw}@example.com"),
+            session_id: SessionId::new(),
+        },
         created_at: present(),
         expires_at: days(365),
     }

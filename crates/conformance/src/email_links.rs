@@ -1,69 +1,81 @@
 use doorman_core::session::hash_token;
-use doorman_core::storage::{EmailLink, EmailLinkPurpose, ExpiringStores, SessionId, UserId};
+use doorman_core::storage::{
+    EmailLink, EmailLinkKind, EmailLinkPurpose, ExpiringStores, SessionId, UserId,
+};
 
-use crate::fixtures::{RACERS, days, link, present};
+use crate::fixtures::{RACERS, days, email_change_link, present, recovery_link, signup_link};
 
 pub(crate) async fn email_link_single_use(stores: &ExpiringStores) {
     let user_id = UserId::new();
 
     let tokens = &stores.email_links;
-    let hash = hash_token("single-use-token");
+    let recovery = recovery_link("single-use-recovery", user_id);
     tokens
-        .replace_link(EmailLink {
-            token_hash: hash,
-            user_id,
-            purpose: EmailLinkPurpose::Signup,
-            owner_email: None,
-            new_email: None,
-            session_id: None,
-            created_at: present(),
-            expires_at: days(365),
-        })
+        .replace_link(recovery.clone())
         .await
-        .expect("create");
+        .expect("create owned link");
 
-    assert!(
+    assert_eq!(
         tokens
-            .redeem_link(&hash)
+            .redeem_link(&recovery.token_hash)
             .await
-            .expect("first redeem")
-            .is_some(),
-        "first redeem returns the token",
+            .expect("first redeem"),
+        Some(recovery.clone()),
+        "first redeem returns the owned link",
     );
     assert!(
         tokens
-            .redeem_link(&hash)
+            .redeem_link(&recovery.token_hash)
             .await
             .expect("second redeem")
             .is_none(),
         "second redeem returns nothing",
     );
 
-    let signup_hash = hash_token("purpose-carrying-token");
+    let signup = signup_link("single-use-signup", "new@example.com");
     tokens
-        .replace_link(EmailLink {
-            token_hash: signup_hash,
-            user_id,
-            purpose: EmailLinkPurpose::Signup,
-            owner_email: None,
-            new_email: None,
-            session_id: None,
-            created_at: present(),
-            expires_at: days(365),
-        })
+        .put_link(signup.clone())
         .await
-        .expect("create scoped");
+        .expect("create signup link");
     let redeemed = tokens
-        .redeem_link(&signup_hash)
+        .redeem_link(&signup.token_hash)
         .await
-        .expect("redeem by hash")
-        .expect("the link redeems by its hash alone");
+        .expect("redeem signup by hash")
+        .expect("the signup link redeems by its hash alone");
     assert_eq!(
-        redeemed.purpose,
-        EmailLinkPurpose::Signup,
-        "the link comes back with the purpose it was stored under",
+        redeemed, signup,
+        "the signup link round-trips through storage"
     );
-    assert_eq!(redeemed.session_id, None);
+    assert_eq!(redeemed.purpose(), EmailLinkPurpose::Signup);
+    assert!(
+        tokens
+            .redeem_link(&signup.token_hash)
+            .await
+            .expect("second signup redeem")
+            .is_none(),
+        "second signup redeem returns nothing",
+    );
+}
+
+pub(crate) async fn email_link_signup_coexists(stores: &ExpiringStores) {
+    let tokens = &stores.email_links;
+    let first = signup_link("coexist-signup-1", "same@example.com");
+    let second = signup_link("coexist-signup-2", "same@example.com");
+    let other = signup_link("coexist-signup-3", "other@example.com");
+    for l in [&first, &second, &other] {
+        tokens.put_link(l.clone()).await.expect("put signup link");
+    }
+
+    for l in [&first, &second, &other] {
+        assert_eq!(
+            tokens
+                .redeem_link(&l.token_hash)
+                .await
+                .expect("redeem coexisting signup link"),
+            Some(l.clone()),
+            "every signup link survives alongside others",
+        );
+    }
 }
 
 pub(crate) async fn email_link_email_change_payload(stores: &ExpiringStores) {
@@ -72,17 +84,19 @@ pub(crate) async fn email_link_email_change_payload(stores: &ExpiringStores) {
 
     let tokens = &stores.email_links;
     let hash = hash_token("email-change-token");
-    tokens
-        .replace_link(EmailLink {
-            token_hash: hash,
+    let expected = EmailLink {
+        token_hash: hash,
+        kind: EmailLinkKind::EmailChange {
             user_id,
-            purpose: EmailLinkPurpose::EmailChange,
             owner_email: Some("old-address@example.com".to_string()),
-            new_email: Some("new-address@example.com".to_string()),
-            session_id: Some(session_id),
-            created_at: present(),
-            expires_at: days(365),
-        })
+            new_email: "new-address@example.com".to_string(),
+            session_id,
+        },
+        created_at: present(),
+        expires_at: days(365),
+    };
+    tokens
+        .replace_link(expected.clone())
         .await
         .expect("create email-change token");
 
@@ -91,22 +105,7 @@ pub(crate) async fn email_link_email_change_payload(stores: &ExpiringStores) {
         .await
         .expect("redeem")
         .expect("token present");
-    assert_eq!(redeemed.purpose, EmailLinkPurpose::EmailChange);
-    assert_eq!(
-        redeemed.new_email.as_deref(),
-        Some("new-address@example.com"),
-        "the target address round-trips through storage",
-    );
-    assert_eq!(
-        redeemed.owner_email.as_deref(),
-        Some("old-address@example.com"),
-        "the owner's address round-trips through storage",
-    );
-    assert_eq!(
-        redeemed.session_id,
-        Some(session_id),
-        "the requesting session round-trips through storage",
-    );
+    assert_eq!(redeemed, expected);
 }
 
 pub(crate) async fn email_link_replaces_its_owners_link(stores: &ExpiringStores) {
@@ -114,10 +113,10 @@ pub(crate) async fn email_link_replaces_its_owners_link(stores: &ExpiringStores)
     let bystander = UserId::new();
 
     let links = &stores.email_links;
-    let first = link("replace-first", owner, EmailLinkPurpose::Signup);
-    let other_purpose = link("replace-other-purpose", owner, EmailLinkPurpose::Recovery);
-    let other_owner = link("replace-other-owner", bystander, EmailLinkPurpose::Signup);
-    let second = link("replace-second", owner, EmailLinkPurpose::Signup);
+    let first = recovery_link("replace-first", owner);
+    let other_purpose = email_change_link("replace-other-purpose", owner);
+    let other_owner = recovery_link("replace-other-owner", bystander);
+    let second = recovery_link("replace-second", owner);
     for l in [&first, &other_purpose, &other_owner, &second] {
         links.replace_link(l.clone()).await.expect("replace link");
     }
@@ -159,13 +158,7 @@ pub(crate) async fn email_link_replaces_its_owners_link(stores: &ExpiringStores)
 pub(crate) async fn email_link_racing_replaces_leave_one_link(stores: &ExpiringStores) {
     let owner = UserId::new();
     let raced: Vec<EmailLink> = (0..RACERS)
-        .map(|i| {
-            link(
-                &format!("replace-race-{i}"),
-                owner,
-                EmailLinkPurpose::Signup,
-            )
-        })
+        .map(|i| recovery_link(&format!("replace-race-{i}"), owner))
         .collect();
 
     let tasks: Vec<_> = raced
@@ -204,13 +197,7 @@ pub(crate) async fn email_link_replaces_racing_across_owners_keep_every_link(
     stores: &ExpiringStores,
 ) {
     let raced: Vec<EmailLink> = (0..RACERS)
-        .map(|i| {
-            link(
-                &format!("replace-across-owners-{i}"),
-                UserId::new(),
-                EmailLinkPurpose::Recovery,
-            )
-        })
+        .map(|i| recovery_link(&format!("replace-across-owners-{i}"), UserId::new()))
         .collect();
 
     let tasks: Vec<_> = raced
@@ -245,19 +232,24 @@ pub(crate) async fn email_link_purge_and_delete(stores: &ExpiringStores) {
     let bystander = UserId::new();
 
     let tokens = &stores.email_links;
-    let signup = link("delete-signup", user_id, EmailLinkPurpose::Signup);
-    let recovery = link("delete-recovery", user_id, EmailLinkPurpose::Recovery);
-    let survivor = link("delete-bystander", bystander, EmailLinkPurpose::Signup);
-    for l in [&signup, &recovery, &survivor] {
+    let recovery = recovery_link("delete-recovery", user_id);
+    let email_change = email_change_link("delete-email-change", user_id);
+    let survivor = recovery_link("delete-bystander", bystander);
+    let signup_survivor = signup_link("delete-signup-survivor", "signup@example.com");
+    for l in [&recovery, &email_change, &survivor] {
         tokens.replace_link(l.clone()).await.expect("create link");
     }
+    tokens
+        .put_link(signup_survivor.clone())
+        .await
+        .expect("create signup link");
 
     let removed = tokens
         .delete_links_for_user(user_id)
         .await
         .expect("delete the user's links");
-    assert_eq!(removed, 2, "every purpose's link was deleted");
-    for deleted in [&signup, &recovery] {
+    assert_eq!(removed, 2, "every owned purpose's link was deleted");
+    for deleted in [&recovery, &email_change] {
         assert!(
             tokens
                 .redeem_link(&deleted.token_hash)
@@ -275,24 +267,43 @@ pub(crate) async fn email_link_purge_and_delete(stores: &ExpiringStores) {
             .is_some(),
         "another user's link survived the delete",
     );
-
-    let expired = EmailLink {
-        created_at: days(-2),
-        expires_at: days(-1),
-        ..link("expired-token", user_id, EmailLinkPurpose::Signup)
-    };
-    tokens
-        .replace_link(expired.clone())
-        .await
-        .expect("create expired");
-    let purged = tokens.purge_expired(present()).await.expect("purge");
-    assert!(purged >= 1, "at least the expired token was purged");
     assert!(
         tokens
-            .redeem_link(&expired.token_hash)
+            .redeem_link(&signup_survivor.token_hash)
             .await
-            .expect("redeem purged")
-            .is_none(),
-        "the expired token was removed by purge_expired",
+            .expect("redeem surviving signup")
+            .is_some(),
+        "an unowned signup link survived another user's delete",
     );
+
+    let expired_owned = EmailLink {
+        created_at: days(-2),
+        expires_at: days(-1),
+        ..recovery_link("expired-owned-token", user_id)
+    };
+    let expired_signup = EmailLink {
+        created_at: days(-2),
+        expires_at: days(-1),
+        ..signup_link("expired-signup-token", "expired@example.com")
+    };
+    tokens
+        .replace_link(expired_owned.clone())
+        .await
+        .expect("create expired owned");
+    tokens
+        .put_link(expired_signup.clone())
+        .await
+        .expect("create expired signup");
+    let purged = tokens.purge_expired(present()).await.expect("purge");
+    assert!(purged >= 2, "both expired links were purged");
+    for expired in [&expired_owned, &expired_signup] {
+        assert!(
+            tokens
+                .redeem_link(&expired.token_hash)
+                .await
+                .expect("redeem purged")
+                .is_none(),
+            "the expired token was removed by purge_expired",
+        );
+    }
 }

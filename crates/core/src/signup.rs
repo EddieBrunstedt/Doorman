@@ -7,16 +7,15 @@ use crate::audit::{AuditDispatch, AuditEventKind, SignupFailureReason};
 use crate::background::BackgroundTasks;
 use crate::context::CoreDeps;
 use crate::email::{EmailAddress, Mailer};
-use crate::email_link::{Issued, LinkTemplate};
-use crate::email_link_registration::{EmailLinkRegistration, RegistrationLink};
+use crate::email_link::{EmailLinks, LinkTemplate};
 use crate::error::{Error, Result};
 use crate::lifetime::Lifetime;
 use crate::passkey::{RegistrationOutcome, StartedRegistration};
-use crate::passkey_registration::PasskeyRegistrations;
+use crate::passkey_registration::{PasskeyRegistrations, RegisteredPasskey};
 use crate::rate_limit::{Attempt, RateLimitEnforcer};
 use crate::session::{RequestTransport, SessionContext};
-use crate::storage::User;
-use crate::user_records::{OwnerRefusal, UserRecords};
+use crate::storage::{EmailLinkPurpose, PasskeySummary};
+use crate::user_records::UserRecords;
 
 #[derive(Debug, Clone)]
 pub enum SignupDecision {
@@ -72,7 +71,8 @@ impl Default for SignupConfig {
 #[derive(Clone)]
 pub struct SignupManager {
     records: UserRecords,
-    registration: EmailLinkRegistration,
+    links: EmailLinks,
+    registrations: PasskeyRegistrations,
     background: BackgroundTasks,
     mailer: Mailer,
     rate_limits: RateLimitEnforcer,
@@ -89,13 +89,13 @@ impl SignupManager {
     ) -> Self {
         Self {
             records: UserRecords::new(deps),
-            registration: EmailLinkRegistration::new(
+            links: EmailLinks::new(
                 deps,
-                registrations,
-                RegistrationLink::Signup,
+                EmailLinkPurpose::Signup,
                 template,
                 config.token_lifetime,
             ),
+            registrations,
             background: deps.background.clone(),
             mailer: deps.mailer.clone(),
             rate_limits: deps.rate_limits.clone(),
@@ -154,32 +154,19 @@ impl SignupManager {
     }
 
     async fn complete_request(self, address: EmailAddress, context: SessionContext) {
-        let user = match self.find_or_create(&address).await {
-            Ok(Some(user)) => user,
-            Ok(None) => return,
-            Err(error) => {
-                tracing::error!(%error, "signup request failed");
-                return;
-            }
-        };
-        tracing::Span::current().record("user_id", tracing::field::display(user.id));
-
-        let url = match self.registration.issue_link(&user).await {
-            Ok(Issued::Link(url)) => url,
-            Ok(Issued::Refused(refusal)) => {
-                let reason = match refusal {
-                    // Delete disables a user before removing them, so one gone by now is
-                    // refused as disabled.
-                    OwnerRefusal::UserDisabled | OwnerRefusal::UserNotFound => {
-                        SignupFailureReason::UserDisabled
-                    }
-                    OwnerRefusal::WrongSignupStage => SignupFailureReason::SignupFinished,
+        match self.records.find_by_email(&address).await {
+            Ok(Some(existing)) => {
+                tracing::Span::current().record("user_id", tracing::field::display(existing.id));
+                let reason = if existing.status.is_active() {
+                    SignupFailureReason::SignupFinished
+                } else {
+                    SignupFailureReason::UserDisabled
                 };
                 self.audit
                     .emit(
                         &context,
                         AuditEventKind::SignupFailed {
-                            user_id: user.id,
+                            user_id: existing.id,
                             reason,
                         },
                     )
@@ -187,48 +174,47 @@ impl SignupManager {
                 tracing::info!(outcome = "refused", reason = ?reason, "signup request (silent)");
                 return;
             }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::error!(%error, "signup request failed");
+                return;
+            }
+        }
+
+        let url = match self.links.issue_signup(&address).await {
+            Ok(url) => url,
             Err(error) => {
                 tracing::error!(%error, "signup request failed");
                 return;
             }
         };
         self.audit
-            .emit(
-                &context,
-                AuditEventKind::SignupRequested { user_id: user.id },
-            )
+            .emit(&context, AuditEventKind::SignupRequested)
             .await;
         self.mailer
-            .send_best_effort(&user, "signup link", |templates| {
-                templates.signup_email(&user, &url)
+            .send_unowned_best_effort(address.as_str(), "signup link", |templates| {
+                templates.signup_email(address.as_str(), &url)
             })
             .await;
         tracing::info!(outcome = "sent", "signup email sent");
     }
 
-    // `None` when a concurrent request created the user and it was gone again by the time this one
-    // looked.
-    async fn find_or_create(&self, address: &EmailAddress) -> Result<Option<User>> {
-        let records = &self.records;
-        if let Some(existing) = records.find_by_email(address).await? {
-            return Ok(Some(existing));
-        }
-        match records.create(address).await? {
-            Some(user) => Ok(Some(user)),
-            None => records.find_by_email(address).await,
-        }
-    }
-
-    #[tracing::instrument(
-        skip(self, token, context),
-        fields(method = "signup", user_id = tracing::field::Empty),
-    )]
+    #[tracing::instrument(skip(self, token, context), fields(method = "signup"))]
     pub async fn redeem_signup_link(
         &self,
         token: &str,
         context: SessionContext,
     ) -> Result<StartedRegistration> {
-        self.registration.redeem(token, context).await
+        let email = self.links.redeem_signup(token, &context).await?;
+        if self.records.find_by_email(&email).await?.is_some() {
+            return Err(self.links.refuse_signup_finished(&context).await);
+        }
+        let started = self.registrations.start_signup(&email).await?;
+        self.audit
+            .emit(&context, AuditEventKind::SignupLinkRedeemed)
+            .await;
+        tracing::info!(outcome = "redeemed", "signup email link redeemed");
+        Ok(started)
     }
 
     #[tracing::instrument(
@@ -243,8 +229,33 @@ impl SignupManager {
         transport: RequestTransport,
         context: SessionContext,
     ) -> Result<RegistrationOutcome> {
-        self.registration
-            .finish(challenge_id, response, name, transport, context)
-            .await
+        let transport = self.records.check_transport(&transport)?;
+        let RegisteredPasskey {
+            user,
+            passkey,
+            passkey_count,
+        } = self
+            .registrations
+            .finish_signup(challenge_id, response, name, &context)
+            .await?;
+        let session = self
+            .records
+            .issue_session(&passkey, transport, context.clone())
+            .await?;
+        self.audit
+            .emit(
+                &context,
+                AuditEventKind::LoginSucceeded { user_id: user.id },
+            )
+            .await;
+        // The new user registered their first passkey a moment ago, so a security notice would
+        // only repeat what they just did.
+        tracing::info!(outcome = "succeeded", "signup registration finished");
+        Ok(RegistrationOutcome {
+            user,
+            passkey_count,
+            session,
+            passkey: PasskeySummary::from(passkey),
+        })
     }
 }

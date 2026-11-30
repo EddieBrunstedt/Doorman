@@ -1,7 +1,6 @@
 CREATE TABLE users (
     id BLOB PRIMARY KEY,
     email TEXT UNIQUE,
-    signed_up_at TEXT,
     status TEXT NOT NULL DEFAULT 'active',
     disabled_at TEXT,
     created_at TEXT NOT NULL,
@@ -26,17 +25,17 @@ CREATE INDEX idx_sessions_user_id ON sessions(user_id);
 CREATE INDEX idx_sessions_expires_at ON sessions(expires_at);
 
 CREATE TABLE email_links (
-    token_hash BLOB NOT NULL,
+    id BLOB PRIMARY KEY,
+    token_hash BLOB NOT NULL UNIQUE,
     purpose TEXT NOT NULL,
-    user_id BLOB NOT NULL,
+    user_id BLOB,
     owner_email TEXT,
     new_email TEXT,
     session_id BLOB,
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
-    PRIMARY KEY (user_id, purpose)
+    UNIQUE (user_id, purpose)
 );
-CREATE UNIQUE INDEX idx_email_links_token_hash ON email_links(token_hash);
 CREATE INDEX idx_email_links_expires_at ON email_links(expires_at);
 
 CREATE TABLE passkeys (

@@ -1,7 +1,7 @@
 use doorman_core::purge::PurgeSummary;
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
-    AuthenticationPurpose, DpopProofId, EmailLink, EmailLinkPurpose, ExpiringStores,
+    AuthenticationPurpose, DpopProofId, EmailLink, EmailLinkKind, ExpiringStores,
     RegistrationPurpose, Session, SessionId, SessionTransport, StoredPasskeyAuthentication,
     StoredPasskeyRegistration, UsedDpopProof, UserId,
 };
@@ -49,11 +49,10 @@ async fn seed(stores: &ExpiringStores, tag: &str, expires_at: Timestamp) -> Sess
         .email_links
         .replace_link(EmailLink {
             token_hash: hash_token(&format!("{tag}-link")),
-            user_id: UserId::new(),
-            purpose: EmailLinkPurpose::Recovery,
-            owner_email: None,
-            new_email: None,
-            session_id: None,
+            kind: EmailLinkKind::Recovery {
+                user_id: UserId::new(),
+                owner_email: None,
+            },
             created_at,
             expires_at,
         })

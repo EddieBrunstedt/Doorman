@@ -126,7 +126,7 @@ impl UserManager {
         };
 
         let confirmation_url = if in_use {
-            match self.link.clear(&user).await {
+            match self.link.clear_email_change(&user, session_id).await {
                 Ok(None) => None,
                 Ok(Some(refusal)) => {
                     tracing::warn!(outcome = ?refusal, "email change request refused");
@@ -140,7 +140,7 @@ impl UserManager {
         } else {
             match self
                 .link
-                .issue(&user, Some(&address), Some(session_id))
+                .issue_email_change(&user, &address, session_id)
                 .await
             {
                 Ok(Issued::Link(url)) => Some(url),
@@ -199,9 +199,7 @@ impl UserManager {
         token: &str,
         context: SessionContext,
     ) -> Result<EmailChangeOutcome> {
-        let (previous_user, new_email) = self.link.redeem(token, &context).await?;
-        let new_email = new_email
-            .ok_or_else(|| Error::Internal("email-change link carries no new email".to_string()))?;
+        let (previous_user, new_email) = self.link.redeem_email_change(token, &context).await?;
         let user_id = previous_user.id;
 
         let user = match self.records.change_email(user_id, &new_email).await {

@@ -3,12 +3,13 @@ use std::future::Future;
 use doorman_core::error::StorageErrorKind;
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
-    AuthenticationPurpose, EmailLink, EmailLinkPurpose, ExpiringStores, RegistrationPurpose,
-    Session, SessionId, SessionTransport, StoredPasskeyAuthentication, StoredPasskeyRegistration,
-    UserId,
+    AuthenticationPurpose, EmailLink, EmailLinkKind, ExpiringStores, RegistrationPurpose, Session,
+    SessionId, SessionTransport, StoredPasskeyAuthentication, StoredPasskeyRegistration, UserId,
 };
 
-use crate::fixtures::{RACERS, assert_refused, days, link, present};
+use crate::fixtures::{
+    RACERS, assert_refused, days, email_change_link, present, recovery_link, signup_link,
+};
 
 async fn count_redeemers<F, Fut>(redeem: F) -> usize
 where
@@ -32,13 +33,11 @@ pub(crate) async fn single_use_under_concurrency(stores: &ExpiringStores) {
     let hash = hash_token("race-redeem-token");
     stores
         .email_links
-        .replace_link(EmailLink {
+        .put_link(EmailLink {
             token_hash: hash,
-            user_id,
-            purpose: EmailLinkPurpose::Signup,
-            owner_email: None,
-            new_email: None,
-            session_id: None,
+            kind: EmailLinkKind::Signup {
+                email: "race@example.com".to_owned(),
+            },
             created_at: now,
             expires_at: days(365),
         })
@@ -168,20 +167,27 @@ pub(crate) async fn owner_indexes_track_removals(stores: &ExpiringStores) {
     );
 
     let tokens = &stores.email_links;
-    let token = |raw: &str, purpose, expires_at| EmailLink {
+    let replaced = EmailLink {
         created_at: days(-2),
-        expires_at,
-        ..link(raw, user_id, purpose)
+        expires_at: days(365),
+        ..recovery_link("index-replaced-token", user_id)
     };
-    let replaced = token("index-replaced-token", EmailLinkPurpose::Signup, days(365));
-    let redeemed = token("index-redeemed-token", EmailLinkPurpose::Signup, days(365));
-    let expired = token("index-expired-token", EmailLinkPurpose::Recovery, days(-1));
-    let remaining = token(
-        "index-remaining-token",
-        EmailLinkPurpose::EmailChange,
-        days(365),
-    );
-    for t in [&replaced, &redeemed, &expired, &remaining] {
+    let redeemed = EmailLink {
+        created_at: days(-2),
+        expires_at: days(365),
+        ..recovery_link("index-redeemed-token", user_id)
+    };
+    let expired = EmailLink {
+        created_at: days(-2),
+        expires_at: days(-1),
+        ..email_change_link("index-expired-token", user_id)
+    };
+    let remaining = EmailLink {
+        created_at: days(-2),
+        expires_at: days(365),
+        ..email_change_link("index-remaining-token", user_id)
+    };
+    for t in [&replaced, &redeemed, &expired] {
         tokens.replace_link(t.clone()).await.expect("create token");
     }
     assert!(
@@ -196,6 +202,10 @@ pub(crate) async fn owner_indexes_track_removals(stores: &ExpiringStores) {
         tokens.purge_expired(now).await.expect("purge tokens") >= 1,
         "the expired token was purged",
     );
+    tokens
+        .replace_link(remaining)
+        .await
+        .expect("create remaining token");
     assert_eq!(
         tokens
             .delete_links_for_user(user_id)
@@ -386,11 +396,10 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
 
     let link = EmailLink {
         token_hash: hash_token("duplicate-link"),
-        user_id: owner,
-        purpose: EmailLinkPurpose::Signup,
-        owner_email: None,
-        new_email: None,
-        session_id: None,
+        kind: EmailLinkKind::Recovery {
+            user_id: owner,
+            owner_email: None,
+        },
         created_at: now,
         expires_at: days(365),
     };
@@ -403,13 +412,28 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
         stores
             .email_links
             .replace_link(EmailLink {
-                user_id: intruder,
-                purpose: EmailLinkPurpose::Recovery,
+                kind: EmailLinkKind::Recovery {
+                    user_id: intruder,
+                    owner_email: None,
+                },
                 ..link.clone()
             })
             .await,
         StorageErrorKind::Conflict,
-        "duplicate email link hash",
+        "duplicate email link hash via replace_link",
+    );
+    assert_refused(
+        stores
+            .email_links
+            .put_link(EmailLink {
+                kind: EmailLinkKind::Signup {
+                    email: "intruder@example.com".to_owned(),
+                },
+                ..link.clone()
+            })
+            .await,
+        StorageErrorKind::Conflict,
+        "duplicate email link hash via put_link",
     );
     assert_eq!(
         stores
@@ -428,6 +452,35 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
             .expect("redeem link"),
         Some(link),
         "the original link is untouched",
+    );
+
+    let signup = signup_link("duplicate-signup-link", "first@example.com");
+    stores
+        .email_links
+        .put_link(signup.clone())
+        .await
+        .expect("create signup link");
+    assert_refused(
+        stores
+            .email_links
+            .put_link(EmailLink {
+                kind: EmailLinkKind::Signup {
+                    email: "second@example.com".to_owned(),
+                },
+                ..signup.clone()
+            })
+            .await,
+        StorageErrorKind::Conflict,
+        "duplicate signup link hash",
+    );
+    assert_eq!(
+        stores
+            .email_links
+            .redeem_link(&signup.token_hash)
+            .await
+            .expect("redeem signup link"),
+        Some(signup),
+        "the original signup link is untouched",
     );
 
     let challenges = &stores.passkey_challenges;

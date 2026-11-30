@@ -1,12 +1,13 @@
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use webauthn_rs::prelude::{RegisterPublicKeyCredential, Webauthn};
+use webauthn_rs::prelude::{PasskeyRegistration, RegisterPublicKeyCredential, Webauthn};
 
 use crate::audit::{Actor, AuditDispatch, AuditEventKind};
-use crate::challenge::{PasskeyChallenges, RedeemedRegistration};
+use crate::challenge::PasskeyChallenges;
 use crate::clock::Clock;
 use crate::context::CoreDeps;
+use crate::email::EmailAddress;
 use crate::error::{Error, Result};
 use crate::passkey::{
     PasskeyConfig, PasskeyMetadata, PasskeyName, StartedRegistration, check_credential_id,
@@ -21,7 +22,6 @@ use crate::user_records::{OwnerRefusal, UserRecords};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum RegistrationSource<'a> {
-    SignupLink(&'a User),
     RecoveryLink(&'a User),
     Session(&'a LiveSession),
 }
@@ -29,7 +29,6 @@ pub(crate) enum RegistrationSource<'a> {
 impl RegistrationSource<'_> {
     const fn purpose(self) -> RegistrationPurpose {
         match self {
-            Self::SignupLink(_) => RegistrationPurpose::Signup,
             Self::RecoveryLink(_) => RegistrationPurpose::Recovery,
             Self::Session(_) => RegistrationPurpose::AddPasskey,
         }
@@ -37,7 +36,7 @@ impl RegistrationSource<'_> {
 
     fn session_id(self) -> Option<SessionId> {
         match self {
-            Self::SignupLink(_) | Self::RecoveryLink(_) => None,
+            Self::RecoveryLink(_) => None,
             Self::Session(session) => Some(session.id),
         }
     }
@@ -46,17 +45,16 @@ impl RegistrationSource<'_> {
     // while that address is theirs; a session proves nothing about the address.
     fn owner_email(self) -> Option<String> {
         match self {
-            Self::SignupLink(user) | Self::RecoveryLink(user) => user.email.clone(),
+            Self::RecoveryLink(user) => user.email.clone(),
             Self::Session(_) => None,
         }
     }
 }
 
-// Who finishes a registration must be who started it: a request following the same kind of email
-// link, or the same session.
+// Who finishes a registration must be who started it: a request following a recovery email link,
+// or the same session.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum RegistrationFinish<'a> {
-    SignupLink(&'a SessionContext),
     RecoveryLink(&'a SessionContext),
     Session(&'a LiveSession),
 }
@@ -64,7 +62,6 @@ pub(crate) enum RegistrationFinish<'a> {
 impl RegistrationFinish<'_> {
     const fn purpose(self) -> RegistrationPurpose {
         match self {
-            Self::SignupLink(_) => RegistrationPurpose::Signup,
             Self::RecoveryLink(_) => RegistrationPurpose::Recovery,
             Self::Session(_) => RegistrationPurpose::AddPasskey,
         }
@@ -72,14 +69,14 @@ impl RegistrationFinish<'_> {
 
     fn session_id(self) -> Option<SessionId> {
         match self {
-            Self::SignupLink(_) | Self::RecoveryLink(_) => None,
+            Self::RecoveryLink(_) => None,
             Self::Session(session) => Some(session.id),
         }
     }
 
     fn actor(self) -> Actor {
         match self {
-            Self::SignupLink(context) | Self::RecoveryLink(context) => Actor::from(context),
+            Self::RecoveryLink(context) => Actor::from(context),
             Self::Session(session) => session.actor(),
         }
     }
@@ -119,14 +116,22 @@ impl PasskeyRegistrations {
         }
     }
 
-    // An email link proved its owner active a moment ago; a session names a user to look up.
+    pub(crate) async fn start_signup(&self, email: &EmailAddress) -> Result<StartedRegistration> {
+        let (challenge_id, options) = self.challenges.issue_signup_registration(email).await?;
+        tracing::info!(outcome = "started", "signup passkey registration started");
+        Ok(StartedRegistration {
+            challenge_id,
+            options,
+        })
+    }
+
+    // A recovery link proved its owner active a moment ago; a session names a user to look up.
     pub(crate) async fn start(
         &self,
         source: RegistrationSource<'_>,
     ) -> Result<std::result::Result<StartedRegistration, OwnerRefusal>> {
         let now = self.clock.now();
         let (user, cool_down) = match source {
-            RegistrationSource::SignupLink(user) => (user.clone(), RecoveryCoolDown::NONE),
             RegistrationSource::RecoveryLink(user) => (
                 user.clone(),
                 RecoveryCoolDown::start(now, self.recovery_cool_down),
@@ -153,6 +158,68 @@ impl PasskeyRegistrations {
                 options,
             }
         }))
+    }
+
+    pub(crate) async fn finish_signup(
+        &self,
+        challenge_id: &str,
+        response: &RegisterPublicKeyCredential,
+        name: Option<String>,
+        context: &SessionContext,
+    ) -> Result<RegisteredPasskey> {
+        // Parsed before the challenge is redeemed, so a refused name costs no ceremony.
+        let name = PasskeyName::parse(name.as_deref())?;
+        let actor = Actor::from(context);
+        let redeemed = self
+            .challenges
+            .redeem_signup_registration(challenge_id, &actor)
+            .await?;
+        let passkey = self.verify(
+            redeemed.user_id,
+            &redeemed.state,
+            response,
+            name,
+            RecoveryCoolDown::NONE,
+        )?;
+        // The user row is written only once both the email link and the passkey ceremony have
+        // succeeded, so an unfinished signup leaves no user row behind.
+        let Some(user) = self
+            .records
+            .create(redeemed.user_id, &redeemed.email)
+            .await?
+        else {
+            return Err(self.challenges.refuse_signup_finished(&actor).await);
+        };
+        let user_id = user.id;
+        tracing::Span::current().record("user_id", tracing::field::display(user_id));
+        let user = match self.records.add_passkey(&passkey).await {
+            Ok(Ok(user)) => user,
+            Ok(Err(refusal)) => {
+                return Err(self
+                    .challenges
+                    .refuse_registration_owner(
+                        RegistrationPurpose::Signup,
+                        user_id,
+                        refusal,
+                        &actor,
+                    )
+                    .await);
+            }
+            Err(error) => {
+                // Compensate so a duplicate credential ID or passkey-store error does not leave a
+                // brand-new user with no passkey.
+                self.records.discard_fresh_user(user_id).await;
+                return Err(error);
+            }
+        };
+        self.audit
+            .emit(actor, AuditEventKind::PasskeyAdded { user_id })
+            .await;
+        Ok(RegisteredPasskey {
+            user,
+            passkey,
+            passkey_count: 1,
+        })
     }
 
     pub(crate) async fn finish(
@@ -186,10 +253,10 @@ impl PasskeyRegistrations {
             ),
             RegistrationPurpose::Signup | RegistrationPurpose::AddPasskey => redeemed.cool_down,
         };
-        let passkey = self.verify(&redeemed, response, name, cool_down)?;
+        let passkey = self.verify(user_id, &redeemed.state, response, name, cool_down)?;
         // The owner can be disabled or deleted after the redemption checked them, so the
         // registration is refused as if that had come first.
-        let user = match self.store(&passkey, purpose).await? {
+        let user = match self.records.add_passkey(&passkey).await? {
             Ok(user) => user,
             Err(refusal) => {
                 return Err(self
@@ -206,21 +273,6 @@ impl PasskeyRegistrations {
             passkey,
             passkey_count: held + 1,
         })
-    }
-
-    async fn store(
-        &self,
-        passkey: &StoredPasskey,
-        purpose: RegistrationPurpose,
-    ) -> Result<std::result::Result<User, OwnerRefusal>> {
-        // Marked before the passkey is stored: a failure in between leaves a user who has to
-        // recover, never a signed-up user that a signup link still reaches.
-        if purpose == RegistrationPurpose::Signup
-            && let Err(refusal) = self.records.mark_signed_up(passkey.user_id).await?
-        {
-            return Ok(Err(refusal));
-        }
-        self.records.add_passkey(passkey).await
     }
 
     pub(crate) async fn invalidate_pending(&self, user_id: UserId) -> Result<()> {
@@ -243,15 +295,15 @@ impl PasskeyRegistrations {
 
     fn verify(
         &self,
-        registration: &RedeemedRegistration,
+        user_id: UserId,
+        state: &PasskeyRegistration,
         response: &RegisterPublicKeyCredential,
         name: Option<PasskeyName>,
         cool_down: RecoveryCoolDown,
     ) -> Result<StoredPasskey> {
-        let user_id = registration.user.id;
         let passkey = self
             .webauthn
-            .finish_passkey_registration(response, &registration.state)
+            .finish_passkey_registration(response, state)
             .map_err(|e| Error::Webauthn(e.to_string()))?;
         if let Err(err) = check_credential_id(passkey.cred_id()) {
             tracing::warn!(%user_id, outcome = "credential_id_too_long", "passkey registration failed");

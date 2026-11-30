@@ -18,7 +18,7 @@ impl Expiring for EmailLink {
     }
 
     fn owner(&self) -> Option<UserId> {
-        Some(self.user_id)
+        self.user_id()
     }
 }
 
@@ -34,7 +34,31 @@ impl RedbEmailLinkStore {
 
 #[async_trait]
 impl EmailLinkStore for RedbEmailLinkStore {
+    async fn put_link(&self, link: EmailLink) -> StorageResult<()> {
+        if link.user_id().is_some() {
+            return Err(StorageError::msg(
+                "put_link is for unowned links; use replace_link for user-owned links",
+            ));
+        }
+        self.handle
+            .write(move |wtxn| {
+                let mut links = Writer::<EmailLink>::open(wtxn)?;
+                if !links.insert(&link)? {
+                    return Err(StorageError::conflict(
+                        "email link token hash already exists",
+                    ));
+                }
+                Ok(())
+            })
+            .await
+    }
+
     async fn replace_link(&self, link: EmailLink) -> StorageResult<()> {
+        let Some(owner) = link.user_id() else {
+            return Err(StorageError::msg(
+                "replace_link requires a user-owned link; use put_link for unowned links",
+            ));
+        };
         self.handle
             .write(move |wtxn| {
                 let mut links = Writer::<EmailLink>::open(wtxn)?;
@@ -44,11 +68,12 @@ impl EmailLinkStore for RedbEmailLinkStore {
                     ));
                 }
                 let key = link.key();
-                for other in links.owned_keys(link.user_id)? {
+                let purpose = link.purpose();
+                for other in links.owned_keys(owner)? {
                     if other != key
                         && links
                             .get(&other)?
-                            .is_some_and(|other| other.purpose == link.purpose)
+                            .is_some_and(|other| other.purpose() == purpose)
                     {
                         links.remove(&other)?;
                     }

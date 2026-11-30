@@ -6,8 +6,8 @@ use uuid::Uuid;
 use crate::client_ip::ClientIp;
 use crate::error::{StorageError, StorageResult};
 use crate::storage::{
-    AuthenticationPurpose, EmailLinkPurpose, JwkThumbprint, RegistrationPurpose, SessionTransport,
-    UserStatus,
+    AuthenticationPurpose, EmailLinkKind, EmailLinkPurpose, JwkThumbprint, RegistrationPurpose,
+    SessionId, SessionTransport, UserId, UserStatus,
 };
 
 pub fn purpose_to_str(purpose: EmailLinkPurpose) -> &'static str {
@@ -26,6 +26,64 @@ pub fn purpose_from_str(raw: &str) -> StorageResult<EmailLinkPurpose> {
         other => Err(StorageError::msg(format!(
             "unknown email link purpose `{other}` in storage"
         ))),
+    }
+}
+
+pub fn email_link_kind_from_parts(
+    purpose: &str,
+    user_id: Option<UserId>,
+    owner_email: Option<String>,
+    new_email: Option<String>,
+    session_id: Option<SessionId>,
+) -> StorageResult<EmailLinkKind> {
+    match purpose_from_str(purpose)? {
+        EmailLinkPurpose::Signup => {
+            if user_id.is_some() {
+                return Err(StorageError::msg(
+                    "signup email link carries a user_id in storage",
+                ));
+            }
+            if new_email.is_some() || session_id.is_some() {
+                return Err(StorageError::msg(
+                    "signup email link carries email-change fields in storage",
+                ));
+            }
+            let email = owner_email.ok_or_else(|| {
+                StorageError::msg("signup email link missing its email in storage")
+            })?;
+            Ok(EmailLinkKind::Signup { email })
+        }
+        EmailLinkPurpose::Recovery => {
+            let user_id = user_id.ok_or_else(|| {
+                StorageError::msg("recovery email link missing its user_id in storage")
+            })?;
+            if new_email.is_some() || session_id.is_some() {
+                return Err(StorageError::msg(
+                    "recovery email link carries email-change fields in storage",
+                ));
+            }
+            Ok(EmailLinkKind::Recovery {
+                user_id,
+                owner_email,
+            })
+        }
+        EmailLinkPurpose::EmailChange => {
+            let user_id = user_id.ok_or_else(|| {
+                StorageError::msg("email-change link missing its user_id in storage")
+            })?;
+            let new_email = new_email.ok_or_else(|| {
+                StorageError::msg("email-change link missing its new_email in storage")
+            })?;
+            let session_id = session_id.ok_or_else(|| {
+                StorageError::msg("email-change link missing its session_id in storage")
+            })?;
+            Ok(EmailLinkKind::EmailChange {
+                user_id,
+                owner_email,
+                new_email,
+                session_id,
+            })
+        }
     }
 }
 

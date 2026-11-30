@@ -223,7 +223,7 @@ async fn run_a_link_leaves_its_owners_links_when_replaced_or_redeemed(backend: B
     let second_id = hex(&second.token_hash.0);
     assert_eq!(
         hgetall(&mut raw, owner_links.clone()).await,
-        [("signup".to_owned(), second_id.clone())],
+        [("recovery".to_owned(), second_id.clone())],
     );
     assert_eq!(
         zrange(&mut raw, common::key(&ns, "deadline:email_links")).await,

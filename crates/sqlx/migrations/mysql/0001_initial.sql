@@ -2,7 +2,6 @@ CREATE TABLE users (
     id BINARY(16) PRIMARY KEY,
     -- Binary, so the column compares addresses exactly, as every other backend does.
     email VARCHAR(255) COLLATE utf8mb4_bin UNIQUE,
-    signed_up_at DATETIME(6),
     status VARCHAR(32) NOT NULL DEFAULT 'active',
     disabled_at DATETIME(6),
     created_at DATETIME(6) NOT NULL,
@@ -27,17 +26,17 @@ CREATE INDEX idx_sessions_user_id ON sessions(user_id);
 CREATE INDEX idx_sessions_expires_at ON sessions(expires_at);
 
 CREATE TABLE email_links (
-    token_hash BINARY(32) NOT NULL,
+    id BINARY(16) PRIMARY KEY,
+    token_hash BINARY(32) NOT NULL UNIQUE,
     purpose VARCHAR(32) NOT NULL,
-    user_id BINARY(16) NOT NULL,
+    user_id BINARY(16),
     owner_email VARCHAR(255),
     new_email VARCHAR(255),
     session_id BINARY(16),
     created_at DATETIME(6) NOT NULL,
     expires_at DATETIME(6) NOT NULL,
-    PRIMARY KEY (user_id, purpose)
+    UNIQUE (user_id, purpose)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-CREATE UNIQUE INDEX idx_email_links_token_hash ON email_links(token_hash);
 CREATE INDEX idx_email_links_expires_at ON email_links(expires_at);
 
 CREATE TABLE passkeys (

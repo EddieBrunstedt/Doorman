@@ -150,15 +150,6 @@ impl UserStore for RedbUserStore {
         .await
     }
 
-    async fn mark_signed_up(&self, id: UserId, at: Timestamp) -> StorageResult<()> {
-        self.modify(id, move |user, _| {
-            user.signed_up_at = Some(at);
-            user.updated_at = at;
-            Ok(())
-        })
-        .await
-    }
-
     async fn delete_user(&self, id: UserId) -> StorageResult<()> {
         self.handle
             .write(move |wtxn| {

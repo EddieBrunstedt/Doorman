@@ -1,6 +1,6 @@
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
-    EmailLink, EmailLinkPurpose, ExpiringStores, RegistrationPurpose, Session, SessionId,
+    EmailLink, EmailLinkKind, ExpiringStores, RegistrationPurpose, Session, SessionId,
     SessionTransport, StoredPasskeyRegistration, UserId,
 };
 use doorman_redis::{ConnectError, Namespace, RedisStorage};
@@ -142,11 +142,10 @@ pub fn registration(user_id: UserId, expires_at: Timestamp) -> StoredPasskeyRegi
 pub fn link(user_id: UserId, token: &str) -> EmailLink {
     EmailLink {
         token_hash: hash_token(token),
-        user_id,
-        purpose: EmailLinkPurpose::Signup,
-        owner_email: None,
-        new_email: None,
-        session_id: None,
+        kind: EmailLinkKind::Recovery {
+            user_id,
+            owner_email: None,
+        },
         created_at: Timestamp::now(),
         expires_at: Timestamp::now() + SignedDuration::from_hours(1),
     }

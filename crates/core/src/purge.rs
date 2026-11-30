@@ -55,8 +55,8 @@ mod tests {
     use super::*;
     use crate::memory::InMemoryStorage;
     use crate::storage::{
-        AuthenticationPurpose, DpopProofId, EmailLink, EmailLinkPurpose, RegistrationPurpose,
-        Session, SessionId, SessionStore, SessionTransport, StoredPasskeyAuthentication,
+        AuthenticationPurpose, DpopProofId, EmailLink, EmailLinkKind, RegistrationPurpose, Session,
+        SessionId, SessionStore, SessionTransport, StoredPasskeyAuthentication,
         StoredPasskeyRegistration, TokenHash, UsedDpopProof, UserId,
     };
 
@@ -149,24 +149,29 @@ mod tests {
             .await
             .expect("live session");
 
-        let mk_token = |tag: u8, purpose, expires_at: Timestamp| EmailLink {
-            token_hash: TokenHash([tag; 32]),
-            user_id,
-            purpose,
-            owner_email: None,
-            new_email: None,
-            session_id: None,
-            created_at: now - jiff::SignedDuration::from_hours(2),
-            expires_at,
-        };
         stores
             .email_links
-            .replace_link(mk_token(3, EmailLinkPurpose::Signup, expired))
+            .put_link(EmailLink {
+                token_hash: TokenHash([3; 32]),
+                kind: EmailLinkKind::Signup {
+                    email: "expired@example.com".to_owned(),
+                },
+                created_at: now - jiff::SignedDuration::from_hours(2),
+                expires_at: expired,
+            })
             .await
             .expect("expired token");
         stores
             .email_links
-            .replace_link(mk_token(4, EmailLinkPurpose::Recovery, live))
+            .replace_link(EmailLink {
+                token_hash: TokenHash([4; 32]),
+                kind: EmailLinkKind::Recovery {
+                    user_id,
+                    owner_email: None,
+                },
+                created_at: now - jiff::SignedDuration::from_hours(2),
+                expires_at: live,
+            })
             .await
             .expect("live token");
 

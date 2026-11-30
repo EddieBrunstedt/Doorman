@@ -6,22 +6,24 @@ use doorman_core::audit::{
     AuditEventKind, RedemptionFailureReason, SecretKind, SignupFailureReason,
 };
 use doorman_core::clock::Clock;
+use doorman_core::destructive::DestructiveAction;
 use doorman_core::email::{EmailContent, EmailTemplates};
 use doorman_core::error::{Error, Result, StorageError};
 use doorman_core::memory::InMemoryRateLimiter;
 use doorman_core::rate_limit::{RateLimitPolicy, RateLimiter, RateLimiting, RateLimits};
 use doorman_core::session::{RequestTransport, SessionContext};
 use doorman_core::signup::{SignupConfig, SignupDecision, SignupPolicy};
-use doorman_core::storage::{PasskeyStore, User, UserStore};
+use doorman_core::storage::{PasskeyStore, StoredPasskey, UserId, UserStore};
 use doorman_test_support::{MockClock, request_context};
+use jiff::SignedDuration;
 
 use crate::common::{
-    Harness, NeverDelivers, SIGNUP_URL, authenticator, kinds, make_user, provision_user,
-    token_from_email, ts, within_deadline,
+    Harness, NeverDelivers, SIGNUP_URL, USER_URL, authenticator, kinds, make_user, provision_user,
+    session_for, token_from_email, ts, within_deadline,
 };
 
 #[tokio::test]
-async fn request_provisions_user_for_new_email() {
+async fn request_sends_signup_link_without_creating_a_user() {
     let h = Harness::fresh();
     h.signup
         .request_signup("Alice@Example.com", None, request_context())
@@ -29,59 +31,61 @@ async fn request_provisions_user_for_new_email() {
         .expect("request");
     h.drain().await;
 
-    let user = h
-        .users
-        .find_user_by_email("alice@example.com")
-        .await
-        .expect("find user")
-        .expect("user provisioned");
     assert!(
-        user.signed_up_at.is_none(),
-        "signup unfinished until its passkey is registered"
+        h.users
+            .find_user_by_email("alice@example.com")
+            .await
+            .expect("find user")
+            .is_none(),
+        "no user row exists before signup finishes",
     );
     assert_eq!(h.email.sent().len(), 1, "signup email queued");
+    assert_eq!(h.email.sent()[0].to, "alice@example.com");
     assert_eq!(h.email.sent()[0].subject, "Finish signing up");
-    assert!(matches!(
+    assert_eq!(
         kinds(&h.audit.events()).last(),
-        Some(AuditEventKind::SignupRequested { .. })
-    ));
+        Some(&AuditEventKind::SignupRequested),
+    );
 
     let token = token_from_email(&h.email.sent()[0].body_text, SIGNUP_URL);
     h.signup
         .redeem_signup_link(&token, request_context())
         .await
         .expect("token persisted: the emailed link redeems");
+    assert!(
+        h.users
+            .find_user_by_email("alice@example.com")
+            .await
+            .expect("find user")
+            .is_none(),
+        "no user row exists after redeem either",
+    );
 }
 
 #[tokio::test]
 async fn concurrent_requests_for_one_new_email_both_succeed() {
     let h = Harness::fresh();
-    let release = h.user_store.hold_user_creates(2);
 
-    let (first, second, _) = within_deadline(async {
-        tokio::join!(
-            async {
-                let res = h
-                    .signup
-                    .request_signup("race@example.com", None, request_context())
-                    .await;
-                h.drain().await;
-                res
-            },
-            async {
-                let res = h
-                    .signup
-                    .request_signup("race@example.com", None, request_context())
-                    .await;
-                h.drain().await;
-                res
-            },
-            release.wait(),
-        )
-    })
-    .await;
+    let (first, second) = tokio::join!(
+        async {
+            let res = h
+                .signup
+                .request_signup("race@example.com", None, request_context())
+                .await;
+            h.drain().await;
+            res
+        },
+        async {
+            let res = h
+                .signup
+                .request_signup("race@example.com", None, request_context())
+                .await;
+            h.drain().await;
+            res
+        },
+    );
     first.expect("first request");
-    second.expect("the request that lost the race still succeeds");
+    second.expect("second request");
 
     let sent = h.email.sent();
     assert_eq!(sent.len(), 2, "one link per request");
@@ -89,7 +93,7 @@ async fn concurrent_requests_for_one_new_email_both_succeed() {
     h.signup
         .redeem_signup_link(&token, request_context())
         .await
-        .expect("the latest link redeems");
+        .expect("a link redeems");
 }
 
 #[tokio::test]
@@ -116,7 +120,7 @@ async fn request_for_email_with_passkeys_is_silent_and_audited() {
 }
 
 #[tokio::test]
-async fn request_before_signup_finished_reissues_signup_link() {
+async fn request_before_signup_finished_keeps_prior_link_alive_until_signup_finishes() {
     let h = Harness::fresh();
     h.signup
         .request_signup("alice@example.com", None, request_context())
@@ -135,28 +139,36 @@ async fn request_before_signup_finished_reissues_signup_link() {
 
     let second_token = token_from_email(&h.email.sent()[1].body_text, SIGNUP_URL);
     assert_ne!(first_token, second_token, "a fresh token was minted");
-    let err = h
+
+    // The earlier link still redeems if it arrives after a second request.
+    let started = h
         .signup
         .redeem_signup_link(&first_token, request_context())
         .await
-        .expect_err("prior token no longer valid");
-    assert!(matches!(err, Error::InvalidEmailLink));
+        .expect("prior token still redeems before signup finishes");
     h.signup
+        .finish_signup(
+            &started.challenge_id,
+            &authenticator().do_registration(started.options),
+            None,
+            RequestTransport::Cookie,
+            request_context(),
+        )
+        .await
+        .expect("finish signup");
+
+    // Once signup has finished, any remaining signup link for the address is refused.
+    let err = h
+        .signup
         .redeem_signup_link(&second_token, request_context())
         .await
-        .expect("the fresh token redeems");
-
-    let user = h
-        .users
-        .find_user_by_email("alice@example.com")
-        .await
-        .expect("find user")
-        .expect("user present");
-    let _ = user;
+        .expect_err("second token refused once signup finished");
+    assert!(matches!(err, Error::InvalidEmailLink));
+    assert_last_refused_as_signup_finished(&h, SecretKind::SignupLink);
 
     let signup_requested = kinds(&h.audit.events())
         .into_iter()
-        .filter(|k| matches!(k, AuditEventKind::SignupRequested { .. }))
+        .filter(|k| matches!(k, AuditEventKind::SignupRequested))
         .count();
     assert_eq!(signup_requested, 2, "both requests audited");
 }
@@ -204,7 +216,7 @@ fn assert_last_refused_as_signup_finished(h: &Harness, secret: SecretKind) {
         matches!(
             last,
             Some(AuditEventKind::RedemptionFailed {
-                user_id: Some(_),
+                user_id: None,
                 secret: s,
                 reason: RedemptionFailureReason::SignupFinished,
             }) if s == secret
@@ -274,17 +286,8 @@ async fn signup_registration_cannot_finish_once_signup_finished_elsewhere() {
         .redeem_signup_link(&last_signup_token(&h), request_context())
         .await
         .expect("redeem");
-    let user = h
-        .users
-        .find_user_by_email("alice@example.com")
-        .await
-        .expect("find user")
-        .expect("user present");
-    // Stands in for a racing signup registration that finished first.
-    h.users
-        .mark_signed_up(user.id, h.clock.now())
-        .await
-        .expect("finish signup elsewhere");
+    // Stands in for a racing signup that created the user first.
+    let user = make_user(&h, "alice@example.com").await;
 
     let err = h
         .signup
@@ -332,20 +335,18 @@ async fn redeem_starts_passkey_registration() {
         .await
         .expect_err("token redeemed: the link cannot be replayed");
     assert!(matches!(err, Error::InvalidEmailLink));
-    let user = h
-        .users
-        .find_user_by_email("user@example.com")
-        .await
-        .expect("find user")
-        .expect("user present");
     assert!(
-        user.signed_up_at.is_none(),
-        "signup unfinished until its passkey is registered",
+        h.users
+            .find_user_by_email("user@example.com")
+            .await
+            .expect("find user")
+            .is_none(),
+        "no user row exists until the passkey ceremony finishes",
     );
     assert!(
         kinds(&h.audit.events())
             .iter()
-            .any(|k| matches!(k, AuditEventKind::SignupLinkRedeemed { .. })),
+            .any(|k| matches!(k, AuditEventKind::SignupLinkRedeemed)),
     );
 }
 
@@ -377,7 +378,14 @@ async fn finish_sends_no_security_notice() {
         .await
         .expect("finish");
 
-    assert!(outcome.user.signed_up_at.is_some(), "signup finished");
+    assert_eq!(
+        h.users
+            .find_user_by_email("alice@example.com")
+            .await
+            .expect("find user"),
+        Some(outcome.user),
+        "user row created once signup finished",
+    );
     assert_eq!(h.email.sent().len(), mail_before_finish);
 }
 
@@ -418,19 +426,20 @@ async fn request_response_shape_is_identical_known_unknown_and_on_send_failure()
         .expect("known address Ok despite send failure");
     h.drain().await;
 
-    let provisioned = h
-        .users
-        .find_user_by_email("another@example.com")
-        .await
-        .expect("find user")
-        .expect("user provisioned despite send failure");
-    assert!(provisioned.signed_up_at.is_none());
+    assert!(
+        h.users
+            .find_user_by_email("another@example.com")
+            .await
+            .expect("find user")
+            .is_none(),
+        "no user row created when signup was never finished",
+    );
 }
 
 struct BrandedEmails;
 
 impl EmailTemplates for BrandedEmails {
-    fn signup_email(&self, _user: &User, url: &str) -> EmailContent {
+    fn signup_email(&self, _email: &str, url: &str) -> EmailContent {
         EmailContent {
             subject: "Acme signup".to_string(),
             body_text: format!("Open {url}"),
@@ -534,13 +543,28 @@ async fn default_open_policy_completes_signup() {
     h.drain().await;
 
     assert_eq!(h.email.sent().len(), 1, "signup link sent");
+    let started = h
+        .signup
+        .redeem_signup_link(&last_signup_token(&h), request_context())
+        .await
+        .expect("redeem");
+    h.signup
+        .finish_signup(
+            &started.challenge_id,
+            &authenticator().do_registration(started.options),
+            None,
+            RequestTransport::Cookie,
+            request_context(),
+        )
+        .await
+        .expect("finish");
     assert!(
         h.users
             .find_user_by_email("open@example.com")
             .await
             .expect("find user")
             .is_some(),
-        "user provisioned under the open policy"
+        "user created once signup finishes under the open policy"
     );
 }
 
@@ -723,5 +747,287 @@ async fn a_signup_request_answers_as_fast_for_a_new_address_as_for_a_user() {
     assert!(
         answered("new@example.com").await,
         "the answer for an address nobody holds waits on the email sender, and the answer for a user's doesn't",
+    );
+}
+
+#[tokio::test]
+async fn a_signup_nobody_finishes_leaves_no_user_behind() {
+    let h = Harness::fresh();
+
+    // Case 1: signup link never opened.
+    h.signup
+        .request_signup("squatted-unopened@example.com", None, request_context())
+        .await
+        .expect("request unopened");
+    h.drain().await;
+
+    // Case 2: signup link redeemed, WebAuthn ceremony abandoned.
+    h.signup
+        .request_signup("squatted-abandoned@example.com", None, request_context())
+        .await
+        .expect("request abandoned");
+    h.drain().await;
+    let abandoned_token = last_signup_token(&h);
+    let _started = h
+        .signup
+        .redeem_signup_link(&abandoned_token, request_context())
+        .await
+        .expect("redeem abandoned");
+
+    // Both expiring rows expire and are purged cleanly.
+    h.clock.advance(SignedDuration::from_hours(24 * 30));
+    let summary = h.storage.expiring.purge_all_expired(h.clock.now()).await;
+    assert_eq!(summary.email_links.expect("purge links"), 1);
+    assert_eq!(summary.passkey_challenges.expect("purge challenges"), 1);
+    assert!(h.email_links.is_empty(), "no signup link left behind");
+
+    // Neither address has a user row, and an existing user can change their email to each one.
+    let alice = provision_user(&h, "alice@example.com").await;
+    let session = session_for(&h, &alice).await;
+    for target in [
+        "squatted-unopened@example.com",
+        "squatted-abandoned@example.com",
+    ] {
+        assert!(
+            h.users
+                .find_user_by_email(target)
+                .await
+                .expect("find")
+                .is_none(),
+            "{target} has no user row",
+        );
+        let mail_before = h.email.sent().len();
+        h.session_manager
+            .perform(
+                &session,
+                DestructiveAction::RequestEmailChange {
+                    new_email: target.into(),
+                },
+                None,
+                request_context(),
+            )
+            .await
+            .expect("request email change");
+        h.drain().await;
+        let confirmation = h.email.sent()[mail_before..]
+            .iter()
+            .find(|e| e.to == target)
+            .cloned()
+            .expect("confirmation email sent to previously squatted address");
+        let token = token_from_email(&confirmation.body_text, USER_URL);
+        let outcome = h
+            .user
+            .confirm_email_change(&token, request_context())
+            .await
+            .expect("email change completes");
+        assert_eq!(outcome.user.email.as_deref(), Some(target));
+    }
+}
+
+#[tokio::test]
+async fn concurrent_signup_finishes_for_one_email_create_exactly_one_user() {
+    let h = Harness::fresh();
+    for _ in 0..2 {
+        h.signup
+            .request_signup("race@example.com", None, request_context())
+            .await
+            .expect("request");
+        h.drain().await;
+    }
+    let sent = h.email.sent();
+    let first_started = h
+        .signup
+        .redeem_signup_link(
+            &token_from_email(&sent[0].body_text, SIGNUP_URL),
+            request_context(),
+        )
+        .await
+        .expect("redeem first");
+    let second_started = h
+        .signup
+        .redeem_signup_link(
+            &token_from_email(&sent[1].body_text, SIGNUP_URL),
+            request_context(),
+        )
+        .await
+        .expect("redeem second");
+    let first_response = authenticator().do_registration(first_started.options);
+    let second_response = authenticator().do_registration(second_started.options);
+
+    let release = h.user_store.hold_user_creates(2);
+    let (first, second, _) = within_deadline(async {
+        tokio::join!(
+            h.signup.finish_signup(
+                &first_started.challenge_id,
+                &first_response,
+                None,
+                RequestTransport::Cookie,
+                request_context(),
+            ),
+            h.signup.finish_signup(
+                &second_started.challenge_id,
+                &second_response,
+                None,
+                RequestTransport::Cookie,
+                request_context(),
+            ),
+            release.wait(),
+        )
+    })
+    .await;
+
+    let (winner, loser) = match (first, second) {
+        (Ok(winner), Err(loser)) | (Err(loser), Ok(winner)) => (winner, loser),
+        other => panic!("expected one winner and one refusal, got {other:?}"),
+    };
+    assert!(matches!(loser, Error::InvalidPasskeyChallenge), "{loser:?}");
+    assert_eq!(
+        h.users
+            .find_user_by_email("race@example.com")
+            .await
+            .expect("find"),
+        Some(winner.user.clone()),
+    );
+    assert_eq!(
+        h.passkeys
+            .list_passkeys_for_user(winner.user.id)
+            .await
+            .expect("list passkeys")
+            .len(),
+        1,
+    );
+    assert!(
+        kinds(&h.audit.events()).contains(&AuditEventKind::RedemptionFailed {
+            user_id: None,
+            secret: SecretKind::RegistrationChallenge,
+            reason: RedemptionFailureReason::SignupFinished,
+        })
+    );
+}
+
+#[tokio::test]
+async fn signup_link_and_challenge_are_refused_once_another_user_claims_the_address() {
+    let h = Harness::fresh();
+    for _ in 0..2 {
+        h.signup
+            .request_signup("claimed@example.com", None, request_context())
+            .await
+            .expect("request");
+        h.drain().await;
+    }
+    let sent = h.email.sent();
+    let unopened_link = token_from_email(&sent[0].body_text, SIGNUP_URL);
+    let redeemed_link = token_from_email(&sent[1].body_text, SIGNUP_URL);
+    let pending = h
+        .signup
+        .redeem_signup_link(&redeemed_link, request_context())
+        .await
+        .expect("redeem before address is claimed");
+
+    // Another user changes their email to the address meanwhile.
+    let alice = provision_user(&h, "alice@example.com").await;
+    let session = session_for(&h, &alice).await;
+    let mail_before = h.email.sent().len();
+    h.session_manager
+        .perform(
+            &session,
+            DestructiveAction::RequestEmailChange {
+                new_email: "claimed@example.com".into(),
+            },
+            None,
+            request_context(),
+        )
+        .await
+        .expect("request email change");
+    h.drain().await;
+    let confirm_mail = h.email.sent()[mail_before..]
+        .iter()
+        .find(|e| e.to == "claimed@example.com")
+        .cloned()
+        .expect("confirmation sent");
+    h.user
+        .confirm_email_change(
+            &token_from_email(&confirm_mail.body_text, USER_URL),
+            request_context(),
+        )
+        .await
+        .expect("confirm email change");
+
+    let err = h
+        .signup
+        .redeem_signup_link(&unopened_link, request_context())
+        .await
+        .expect_err("unopened signup link refused once address is claimed");
+    assert!(matches!(err, Error::InvalidEmailLink), "{err:?}");
+    assert_last_refused_as_signup_finished(&h, SecretKind::SignupLink);
+
+    let err = h
+        .signup
+        .finish_signup(
+            &pending.challenge_id,
+            &authenticator().do_registration(pending.options),
+            None,
+            RequestTransport::Cookie,
+            request_context(),
+        )
+        .await
+        .expect_err("pending signup challenge refused once address is claimed");
+    assert!(matches!(err, Error::InvalidPasskeyChallenge), "{err:?}");
+    assert_last_refused_as_signup_finished(&h, SecretKind::RegistrationChallenge);
+}
+
+#[tokio::test]
+async fn finish_signup_discards_fresh_user_when_passkey_write_fails() {
+    let h = Harness::fresh();
+    h.signup
+        .request_signup("cleanup@example.com", None, request_context())
+        .await
+        .expect("request");
+    h.drain().await;
+    let started = h
+        .signup
+        .redeem_signup_link(&last_signup_token(&h), request_context())
+        .await
+        .expect("redeem");
+    let response = authenticator().do_registration(started.options);
+
+    // Pre-register the same credential ID on another user so `PasskeyStore::add_passkey` fails
+    // with a conflict after `UserStore::create_user` succeeds.
+    h.passkeys
+        .add_passkey(StoredPasskey {
+            credential_id: response.raw_id.to_vec(),
+            user_id: UserId::new(),
+            passkey: b"existing".to_vec(),
+            name: None,
+            created_at: h.clock.now(),
+            last_used_at: None,
+            aaguid: None,
+            transports: Vec::new(),
+            backup_eligible: false,
+            backup_state: false,
+            recovery_cool_down_until: None,
+        })
+        .await
+        .expect("seed colliding passkey");
+
+    let err = h
+        .signup
+        .finish_signup(
+            &started.challenge_id,
+            &response,
+            None,
+            RequestTransport::Cookie,
+            request_context(),
+        )
+        .await
+        .expect_err("duplicate credential ID fails finish");
+    assert!(matches!(err, Error::Storage(_)), "{err:?}");
+    assert!(
+        h.users
+            .find_user_by_email("cleanup@example.com")
+            .await
+            .expect("find")
+            .is_none(),
+        "fresh user row is discarded when storing its first passkey fails",
     );
 }

@@ -33,8 +33,8 @@ fn to_binary(bytes: Vec<u8>) -> Binary {
 }
 
 pub(crate) use doorman_core::encoding::{
-    authentication_purpose_from_str, authentication_purpose_to_str, client_ip_from_str, hex,
-    purpose_from_str, purpose_to_str as purpose_str, registration_purpose_from_str,
+    authentication_purpose_from_str, authentication_purpose_to_str, client_ip_from_str,
+    email_link_kind_from_parts, hex, purpose_to_str as purpose_str, registration_purpose_from_str,
     registration_purpose_to_str, session_transport_from_parts, session_transport_to_str,
     user_status_from_parts, user_status_to_str,
 };
@@ -139,9 +139,13 @@ pub(crate) fn session_id_str(id: SessionId) -> String {
     id.0.to_string()
 }
 
-// Keyed by owner, so storing a link replaces the user's previous link for that purpose.
+// User-owned links are keyed by owner and purpose so `replace_one` swaps the previous link
+// atomically; unowned signup links are keyed by their token hash so several can coexist.
 pub(crate) fn email_link_id(link: &EmailLink) -> String {
-    format!("{}:{}", link.user_id.0, purpose_str(link.purpose))
+    match link.user_id() {
+        Some(user_id) => format!("{}:{}", user_id.0, purpose_str(link.purpose())),
+        None => format!("signup:{}", hex(&link.token_hash.0)),
+    }
 }
 
 pub(crate) fn token_hash_bson(hash: &TokenHash) -> Binary {
@@ -161,9 +165,6 @@ pub(crate) fn user_to_doc(user: &User) -> Document {
     if let Some(email) = &user.email {
         doc.insert("email", email.clone());
     }
-    if let Some(ts) = user.signed_up_at {
-        doc.insert("signed_up_at", to_bson_dt(ts));
-    }
     doc.insert("status", user_status_to_str(&user.status));
     if let Some(ts) = user.status.disabled_at() {
         doc.insert("disabled_at", to_bson_dt(ts));
@@ -176,7 +177,6 @@ pub(crate) fn user_from_doc(doc: &Document) -> StorageResult<User> {
     Ok(User {
         id: UserId(get_uuid(doc, "_id")?),
         email: get_opt_str(doc, "email")?,
-        signed_up_at: get_opt_dt(doc, "signed_up_at")?,
         status,
         created_at: get_dt(doc, "created_at")?,
         updated_at: get_dt(doc, "updated_at")?,
@@ -239,31 +239,34 @@ pub(crate) fn email_link_to_doc(token: &EmailLink) -> Document {
     let mut doc = doc! {
         "_id": email_link_id(token),
         "token_hash": token_hash_bson(&token.token_hash),
-        "purpose": purpose_str(token.purpose),
-        "user_id": token.user_id.0.to_string(),
+        "purpose": purpose_str(token.purpose()),
         "created_at": to_bson_dt(token.created_at),
         "expires_at": to_bson_dt(token.expires_at),
     };
-    if let Some(email) = &token.owner_email {
-        doc.insert("owner_email", email.clone());
+    if let Some(user_id) = token.user_id() {
+        doc.insert("user_id", user_id.0.to_string());
     }
-    if let Some(email) = &token.new_email {
-        doc.insert("new_email", email.clone());
+    if let Some(email) = token.kind.owner_email() {
+        doc.insert("owner_email", email.to_owned());
     }
-    if let Some(session_id) = token.session_id {
+    if let Some(email) = token.kind.new_email() {
+        doc.insert("new_email", email.to_owned());
+    }
+    if let Some(session_id) = token.kind.session_id() {
         doc.insert("session_id", session_id_str(session_id));
     }
     doc
 }
 
 pub(crate) fn email_link_from_doc(doc: &Document) -> StorageResult<EmailLink> {
+    let purpose = get_str(doc, "purpose")?;
+    let user_id = get_opt_uuid(doc, "user_id")?.map(UserId);
+    let owner_email = get_opt_str(doc, "owner_email")?;
+    let new_email = get_opt_str(doc, "new_email")?;
+    let session_id = get_opt_uuid(doc, "session_id")?.map(SessionId);
     Ok(EmailLink {
         token_hash: get_token_hash(doc, "token_hash")?,
-        user_id: UserId(get_uuid(doc, "user_id")?),
-        purpose: purpose_from_str(&get_str(doc, "purpose")?)?,
-        owner_email: get_opt_str(doc, "owner_email")?,
-        new_email: get_opt_str(doc, "new_email")?,
-        session_id: get_opt_uuid(doc, "session_id")?.map(SessionId),
+        kind: email_link_kind_from_parts(&purpose, user_id, owner_email, new_email, session_id)?,
         created_at: get_dt(doc, "created_at")?,
         expires_at: get_dt(doc, "expires_at")?,
     })

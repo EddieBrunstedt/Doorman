@@ -2,7 +2,7 @@ use doorman_core::email::MAX_EMAIL_ADDRESS_LEN;
 use doorman_core::passkey::{MAX_CREDENTIAL_ID_LEN, MAX_PASSKEY_NAME_LEN};
 use doorman_core::session::{SessionContext, hash_token};
 use doorman_core::storage::{
-    EmailLink, EmailLinkPurpose, ExpiringStores, RecordStores, RegistrationPurpose, Session,
+    EmailLink, EmailLinkKind, ExpiringStores, RecordStores, RegistrationPurpose, Session,
     SessionId, SessionTransport, StoredPasskeyRegistration, UserId,
 };
 
@@ -110,11 +110,12 @@ pub(crate) async fn expiring_hold_values_at_core_limits(stores: &ExpiringStores)
 
         let email_change = EmailLink {
             token_hash: hash_token(&format!("link-at-limits-{i}")),
-            user_id,
-            purpose: EmailLinkPurpose::EmailChange,
-            owner_email: Some(longest_email("link-owner", filler)),
-            new_email: Some(longest_email("link-new", filler)),
-            session_id: Some(session_id),
+            kind: EmailLinkKind::EmailChange {
+                user_id,
+                owner_email: Some(longest_email("link-owner", filler)),
+                new_email: longest_email("link-new", filler),
+                session_id,
+            },
             created_at: present(),
             expires_at: days(1),
         };

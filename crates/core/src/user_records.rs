@@ -16,41 +16,25 @@ use crate::storage::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SignupStage {
-    Unfinished,
-    Finished,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OwnerRefusal {
     UserNotFound,
     UserDisabled,
-    WrongSignupStage,
 }
 
 impl OwnerRefusal {
-    // For an owner who holds a session, and so has finished signup.
     pub(crate) fn into_error(self) -> Error {
         match self {
             Self::UserNotFound => Error::UserNotFound,
             Self::UserDisabled => Error::UserDisabled,
-            Self::WrongSignupStage => Error::Internal(
-                "a session is held by a user who has not finished signup".to_string(),
-            ),
         }
     }
 }
 
-// A secret belongs to its owner only while they are active and at the point in signup its purpose
-// needs: a signup secret only until signup has finished, since from then on only recovery brings
-// the user back, with its cool-down; every other secret only once it has.
-pub(crate) fn owner_refusal(owner: &User, stage: SignupStage) -> Option<OwnerRefusal> {
-    if !owner.status.is_active() {
-        Some(OwnerRefusal::UserDisabled)
-    } else if owner.has_finished_signup() != (stage == SignupStage::Finished) {
-        Some(OwnerRefusal::WrongSignupStage)
-    } else {
+pub(crate) fn owner_refusal(owner: &User) -> Option<OwnerRefusal> {
+    if owner.status.is_active() {
         None
+    } else {
+        Some(OwnerRefusal::UserDisabled)
     }
 }
 
@@ -101,10 +85,9 @@ impl UserRecords {
     pub(crate) async fn check_owner(
         &self,
         owner: UserId,
-        stage: SignupStage,
     ) -> Result<std::result::Result<User, OwnerRefusal>> {
         Ok(match self.find_owner(owner).await? {
-            Ok(user) => owner_refusal(&user, stage).map_or(Ok(user), Err),
+            Ok(user) => owner_refusal(&user).map_or(Ok(user), Err),
             refused => refused,
         })
     }
@@ -168,12 +151,11 @@ impl UserRecords {
         Ok(self.users.find_user_by_email(email.as_str()).await?)
     }
 
-    pub(crate) async fn create(&self, email: &EmailAddress) -> Result<Option<User>> {
+    pub(crate) async fn create(&self, id: UserId, email: &EmailAddress) -> Result<Option<User>> {
         let now = self.now();
         let user = User {
-            id: UserId::new(),
+            id,
             email: Some(email.as_str().to_owned()),
-            signed_up_at: None,
             status: UserStatus::Active,
             created_at: now,
             updated_at: now,
@@ -185,14 +167,13 @@ impl UserRecords {
         }
     }
 
-    pub(crate) async fn mark_signed_up(
-        &self,
-        user_id: UserId,
-    ) -> Result<std::result::Result<(), OwnerRefusal>> {
-        match self.users.mark_signed_up(user_id, self.now()).await {
-            Ok(()) => Ok(Ok(())),
-            Err(e) if e.kind() == StorageErrorKind::NotFound => Ok(Err(OwnerRefusal::UserNotFound)),
-            Err(e) => Err(e.into()),
+    pub(crate) async fn discard_fresh_user(&self, user_id: UserId) {
+        if let Err(error) = self.users.delete_user(user_id).await {
+            tracing::warn!(
+                %error,
+                %user_id,
+                "freshly created user left behind after passkey write failed",
+            );
         }
     }
 

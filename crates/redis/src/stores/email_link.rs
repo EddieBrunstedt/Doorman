@@ -24,11 +24,11 @@ impl Expiring for EmailLink {
     }
 
     fn owner(&self) -> Option<UserId> {
-        Some(self.user_id)
+        self.user_id()
     }
 
     fn owner_field(&self) -> &'static str {
-        purpose_to_str(self.purpose)
+        purpose_to_str(self.purpose())
     }
 }
 
@@ -46,7 +46,26 @@ impl RedisEmailLinkStore {
 
 #[async_trait]
 impl EmailLinkStore for RedisEmailLinkStore {
+    async fn put_link(&self, link: EmailLink) -> StorageResult<()> {
+        if link.user_id().is_some() {
+            return Err(StorageError::msg(
+                "put_link is for unowned links; use replace_link for user-owned links",
+            ));
+        }
+        match self.table.insert(&link).await? {
+            Insert::Done => Ok(()),
+            Insert::Conflict => Err(StorageError::conflict(
+                "email link token hash already exists",
+            )),
+        }
+    }
+
     async fn replace_link(&self, link: EmailLink) -> StorageResult<()> {
+        if link.user_id().is_none() {
+            return Err(StorageError::msg(
+                "replace_link requires a user-owned link; use put_link for unowned links",
+            ));
+        }
         match self.table.replace(&link).await? {
             Insert::Done => Ok(()),
             Insert::Conflict => Err(StorageError::conflict(

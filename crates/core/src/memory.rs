@@ -162,16 +162,6 @@ impl UserStore for InMemoryUserStore {
         Ok(())
     }
 
-    async fn mark_signed_up(&self, id: UserId, at: Timestamp) -> StorageResult<()> {
-        let mut state = self.write();
-        let Some(user) = state.by_id.get_mut(&id) else {
-            return Err(StorageError::not_found("user not found"));
-        };
-        user.signed_up_at = Some(at);
-        user.updated_at = at;
-        Ok(())
-    }
-
     async fn delete_user(&self, id: UserId) -> StorageResult<()> {
         let mut state = self.write();
         if let Some(user) = state.by_id.remove(&id)
@@ -342,12 +332,32 @@ impl InMemoryEmailLinkStore {
 
 #[async_trait]
 impl EmailLinkStore for InMemoryEmailLinkStore {
-    async fn replace_link(&self, link: EmailLink) -> StorageResult<()> {
+    async fn put_link(&self, link: EmailLink) -> StorageResult<()> {
+        if link.user_id().is_some() {
+            return Err(StorageError::msg(
+                "put_link is for unowned links; use replace_link for user-owned links",
+            ));
+        }
         let mut state = self.lock();
         if state.iter().any(|t| t.token_hash == link.token_hash) {
             return Err(StorageError::conflict("email link token hash collision"));
         }
-        state.retain(|t| !(t.user_id == link.user_id && t.purpose == link.purpose));
+        state.push(link);
+        Ok(())
+    }
+
+    async fn replace_link(&self, link: EmailLink) -> StorageResult<()> {
+        let Some(owner) = link.user_id() else {
+            return Err(StorageError::msg(
+                "replace_link requires a user-owned link; use put_link for unowned links",
+            ));
+        };
+        let mut state = self.lock();
+        if state.iter().any(|t| t.token_hash == link.token_hash) {
+            return Err(StorageError::conflict("email link token hash collision"));
+        }
+        let purpose = link.purpose();
+        state.retain(|t| !(t.user_id() == Some(owner) && t.purpose() == purpose));
         state.push(link);
         Ok(())
     }
@@ -361,7 +371,7 @@ impl EmailLinkStore for InMemoryEmailLinkStore {
     async fn delete_links_for_user(&self, user_id: UserId) -> StorageResult<u64> {
         let mut state = self.lock();
         let before = state.len();
-        state.retain(|t| t.user_id != user_id);
+        state.retain(|t| t.user_id() != Some(user_id));
         Ok((before - state.len()) as u64)
     }
 
@@ -729,7 +739,6 @@ mod tests {
         let user = User {
             id: UserId::new(),
             email: Some("composite@example.com".into()),
-            signed_up_at: None,
             status: UserStatus::Active,
             created_at: now,
             updated_at: now,
@@ -795,7 +804,6 @@ mod tests {
         let user = User {
             id: UserId::new(),
             email: Some("shared@example.com".into()),
-            signed_up_at: None,
             status: UserStatus::Active,
             created_at: now,
             updated_at: now,

@@ -9,9 +9,10 @@ use doorman_core::error::Error;
 use doorman_core::passkey::{PasskeyConfig, RegistrationOutcome, StartedRegistration};
 use doorman_core::session::{RequestTransport, ResolvedSession};
 use doorman_core::storage::{
-    PasskeyChallengeStore, PasskeyStore, SessionTransport, User, UserStatus, UserStore,
+    PasskeyChallengeStore, PasskeyStore, SessionTransport, User, UserId, UserStatus, UserStore,
 };
 use doorman_test_support::request_context;
+use uuid::Uuid;
 use webauthn_rs::prelude::{CreationChallengeResponse, RegisterPublicKeyCredential};
 
 use crate::common::{
@@ -36,7 +37,7 @@ impl Link {
         }
     }
 
-    async fn issue(self, h: &Harness) -> (User, String) {
+    async fn issue(self, h: &Harness) -> (Option<User>, String) {
         match self {
             Link::Signup => {
                 h.signup
@@ -45,13 +46,7 @@ impl Link {
                     .expect("signup request");
                 h.drain().await;
                 let email = h.email.sent().pop().expect("signup link queued");
-                let user = h
-                    .users
-                    .find_user_by_email("new@example.com")
-                    .await
-                    .expect("find user")
-                    .expect("signup provisioned the user");
-                (user, token_from_email(&email.body_text, SIGNUP_URL))
+                (None, token_from_email(&email.body_text, SIGNUP_URL))
             }
             Link::Recovery => {
                 let user = provision_user(h, "alice@example.com").await;
@@ -67,7 +62,7 @@ impl Link {
                     .rev()
                     .find(|e| e.subject == "Recover access with a new passkey")
                     .expect("recovery link queued");
-                (user, token_from_email(&email.body_text, RECOVERY_URL))
+                (Some(user), token_from_email(&email.body_text, RECOVERY_URL))
             }
         }
     }
@@ -114,10 +109,12 @@ impl Link {
         }
     }
 
-    fn redeemed(self, user: &User) -> AuditEventKind {
+    fn redeemed(self, user: Option<&User>) -> AuditEventKind {
         match self {
-            Link::Signup => AuditEventKind::SignupLinkRedeemed { user_id: user.id },
-            Link::Recovery => AuditEventKind::RecoveryLinkRedeemed { user_id: user.id },
+            Link::Signup => AuditEventKind::SignupLinkRedeemed,
+            Link::Recovery => AuditEventKind::RecoveryLinkRedeemed {
+                user_id: user.expect("recovery link has a user").id,
+            },
         }
     }
 }
@@ -126,48 +123,56 @@ impl Link {
 async fn an_email_link_registration_stores_the_passkey_and_starts_a_session() {
     for link in LINKS {
         let h = Harness::fresh();
-        let (user, token) = link.issue(&h).await;
-        let passkeys_before = passkey_count(&h, user.id).await;
-        let sessions_before = session_count(&h, user.id).await;
+        let (existing, token) = link.issue(&h).await;
+        let passkeys_before = match &existing {
+            Some(user) => passkey_count(&h, user.id).await,
+            None => 0,
+        };
+        let sessions_before = match &existing {
+            Some(user) => session_count(&h, user.id).await,
+            None => 0,
+        };
 
         let audited_before = h.audit.events().len();
         let started = link.redeem(&h, &token).await.expect("redeem");
         assert_eq!(
             kinds(&h.audit.events()[audited_before..]),
-            vec![link.redeemed(&user)],
+            vec![link.redeemed(existing.as_ref())],
             "{link:?}",
         );
 
         let audited_before = h.audit.events().len();
         let outcome = link.finish(&h, started).await.expect("finish");
-
-        assert_eq!(outcome.user.id, user.id, "{link:?}");
-        assert_eq!(outcome.session.session.user_id, user.id, "{link:?}");
+        let user_id = outcome.user.id;
+        if let Some(existing) = &existing {
+            assert_eq!(user_id, existing.id, "{link:?}");
+        }
+        assert_eq!(outcome.session.session.user_id, user_id, "{link:?}");
         assert_eq!(
             outcome.passkey.name.as_deref(),
             Some("new device"),
             "{link:?}"
         );
         assert_eq!(
-            passkey_count(&h, user.id).await,
+            passkey_count(&h, user_id).await,
             passkeys_before + 1,
             "{link:?}"
         );
         assert_eq!(
-            session_count(&h, user.id).await,
+            session_count(&h, user_id).await,
             sessions_before + 1,
             "{link:?}"
         );
         assert_eq!(
             kinds(&h.audit.events()[audited_before..]),
             vec![
-                AuditEventKind::PasskeyAdded { user_id: user.id },
+                AuditEventKind::PasskeyAdded { user_id },
                 AuditEventKind::SessionCreated {
-                    user_id: user.id,
+                    user_id,
                     session_id: outcome.session.session.id,
                     transport: SessionTransport::Cookie,
                 },
-                AuditEventKind::LoginSucceeded { user_id: user.id },
+                AuditEventKind::LoginSucceeded { user_id },
             ],
             "{link:?}",
         );
@@ -175,155 +180,137 @@ async fn an_email_link_registration_stores_the_passkey_and_starts_a_session() {
 }
 
 #[tokio::test]
-async fn redeeming_an_email_link_replaces_unfinished_registrations_rather_than_hitting_the_pending_cap()
+async fn redeeming_a_recovery_link_replaces_unfinished_registrations_rather_than_hitting_the_pending_cap()
  {
-    for link in LINKS {
-        let h = Harness::builder()
-            .passkey_config(PasskeyConfig {
-                max_pending_registrations_per_user: NonZeroU32::new(1),
-                ..passkey_config()
-            })
-            .build();
-        let (user, token) = link.issue(&h).await;
-        let session = session_for(&h, &user).await;
-        let (stale_id, stale_options) = h
-            .session_manager
-            .start_passkey_registration(&session, None, request_context())
-            .await
-            .expect("fill the cap");
-        let err = h
-            .session_manager
-            .start_passkey_registration(&session, None, request_context())
-            .await
-            .expect_err("the cap is full");
-        assert!(
-            matches!(err, Error::ResourceLimitExceeded { .. }),
-            "{link:?}: {err:?}"
-        );
+    let h = Harness::builder()
+        .passkey_config(PasskeyConfig {
+            max_pending_registrations_per_user: NonZeroU32::new(1),
+            ..passkey_config()
+        })
+        .build();
+    let (user, token) = Link::Recovery.issue(&h).await;
+    let user = user.expect("recovery has a user");
+    let session = session_for(&h, &user).await;
+    let (stale_id, stale_options) = h
+        .session_manager
+        .start_passkey_registration(&session, None, request_context())
+        .await
+        .expect("fill the cap");
+    let err = h
+        .session_manager
+        .start_passkey_registration(&session, None, request_context())
+        .await
+        .expect_err("the cap is full");
+    assert!(
+        matches!(err, Error::ResourceLimitExceeded { .. }),
+        "{err:?}"
+    );
 
-        let started = link
-            .redeem(&h, &token)
-            .await
-            .expect("redeem starts a registration despite the full cap");
+    let started = Link::Recovery
+        .redeem(&h, &token)
+        .await
+        .expect("redeem starts a registration despite the full cap");
 
-        let err = h
-            .session_manager
-            .finish_passkey_registration(
-                &session,
-                &stale_id,
-                &authenticator().do_registration(stale_options),
-                None,
-                request_context(),
-            )
-            .await
-            .expect_err("the unfinished registration was replaced");
-        assert!(
-            matches!(err, Error::InvalidPasskeyChallenge),
-            "{link:?}: {err:?}"
-        );
-        link.finish(&h, started)
-            .await
-            .expect("the link's registration finishes");
-    }
+    let err = h
+        .session_manager
+        .finish_passkey_registration(
+            &session,
+            &stale_id,
+            &authenticator().do_registration(stale_options),
+            None,
+            request_context(),
+        )
+        .await
+        .expect_err("the unfinished registration was replaced");
+    assert!(matches!(err, Error::InvalidPasskeyChallenge), "{err:?}");
+    Link::Recovery
+        .finish(&h, started)
+        .await
+        .expect("the link's registration finishes");
 }
 
 #[tokio::test]
-async fn finishing_an_email_link_registration_drops_registrations_started_since_the_redeem() {
-    for link in LINKS {
-        let h = Harness::fresh();
-        let (user, token) = link.issue(&h).await;
-        let started = link.redeem(&h, &token).await.expect("redeem");
-        let session = session_for(&h, &user).await;
-        let (meanwhile_id, meanwhile_options) = h
-            .session_manager
-            .start_passkey_registration(&session, None, request_context())
-            .await
-            .expect("start a registration after the redeem");
+async fn finishing_a_recovery_registration_drops_registrations_started_since_the_redeem() {
+    let h = Harness::fresh();
+    let (user, token) = Link::Recovery.issue(&h).await;
+    let user = user.expect("recovery has a user");
+    let started = Link::Recovery.redeem(&h, &token).await.expect("redeem");
+    let session = session_for(&h, &user).await;
+    let (meanwhile_id, meanwhile_options) = h
+        .session_manager
+        .start_passkey_registration(&session, None, request_context())
+        .await
+        .expect("start a registration after the redeem");
 
-        link.finish(&h, started).await.expect("finish");
+    Link::Recovery.finish(&h, started).await.expect("finish");
 
-        let err = h
-            .session_manager
-            .finish_passkey_registration(
-                &session,
-                &meanwhile_id,
-                &authenticator().do_registration(meanwhile_options),
-                None,
-                request_context(),
-            )
-            .await
-            .expect_err("the registration started meanwhile was dropped");
-        assert!(
-            matches!(err, Error::InvalidPasskeyChallenge),
-            "{link:?}: {err:?}"
-        );
-    }
+    let err = h
+        .session_manager
+        .finish_passkey_registration(
+            &session,
+            &meanwhile_id,
+            &authenticator().do_registration(meanwhile_options),
+            None,
+            request_context(),
+        )
+        .await
+        .expect_err("the registration started meanwhile was dropped");
+    assert!(matches!(err, Error::InvalidPasskeyChallenge), "{err:?}");
 }
 
 #[tokio::test]
-async fn an_email_link_registration_cannot_finish_for_a_disabled_user() {
-    for link in LINKS {
-        let h = Harness::fresh();
-        let (user, token) = link.issue(&h).await;
-        let started = link.redeem(&h, &token).await.expect("redeem while active");
-        let passkeys_before = passkey_count(&h, user.id).await;
-        let sessions_before = session_count(&h, user.id).await;
-        let now = h.clock.now();
-        h.users
-            .set_user_status(user.id, UserStatus::Disabled { at: now }, now)
-            .await
-            .expect("disable user");
+async fn a_recovery_registration_cannot_finish_for_a_disabled_user() {
+    let h = Harness::fresh();
+    let (user, token) = Link::Recovery.issue(&h).await;
+    let user = user.expect("recovery has a user");
+    let started = Link::Recovery
+        .redeem(&h, &token)
+        .await
+        .expect("redeem while active");
+    let passkeys_before = passkey_count(&h, user.id).await;
+    let sessions_before = session_count(&h, user.id).await;
+    let now = h.clock.now();
+    h.users
+        .set_user_status(user.id, UserStatus::Disabled { at: now }, now)
+        .await
+        .expect("disable user");
 
-        let err = link
-            .finish(&h, started)
-            .await
-            .expect_err("finish refused for a disabled user");
+    let err = Link::Recovery
+        .finish(&h, started)
+        .await
+        .expect_err("finish refused for a disabled user");
 
-        assert!(matches!(err, Error::UserDisabled), "{link:?}: {err:?}");
-        assert_eq!(
-            passkey_count(&h, user.id).await,
-            passkeys_before,
-            "{link:?}"
-        );
-        assert_eq!(
-            session_count(&h, user.id).await,
-            sessions_before,
-            "{link:?}"
-        );
-    }
+    assert!(matches!(err, Error::UserDisabled), "{err:?}");
+    assert_eq!(passkey_count(&h, user.id).await, passkeys_before);
+    assert_eq!(session_count(&h, user.id).await, sessions_before);
 }
 
 #[tokio::test]
-async fn an_email_link_registration_from_before_a_disable_cannot_finish_after_an_enable() {
-    for link in LINKS {
-        let h = Harness::fresh();
-        let (user, token) = link.issue(&h).await;
-        let started = link.redeem(&h, &token).await.expect("redeem while active");
-        h.operator
-            .disable(user.id, operator())
-            .await
-            .expect("disable");
-        h.operator
-            .enable(user.id, operator())
-            .await
-            .expect("enable");
-        let passkeys_before = passkey_count(&h, user.id).await;
+async fn a_recovery_registration_from_before_a_disable_cannot_finish_after_an_enable() {
+    let h = Harness::fresh();
+    let (user, token) = Link::Recovery.issue(&h).await;
+    let user = user.expect("recovery has a user");
+    let started = Link::Recovery
+        .redeem(&h, &token)
+        .await
+        .expect("redeem while active");
+    h.operator
+        .disable(user.id, operator())
+        .await
+        .expect("disable");
+    h.operator
+        .enable(user.id, operator())
+        .await
+        .expect("enable");
+    let passkeys_before = passkey_count(&h, user.id).await;
 
-        let err = link
-            .finish(&h, started)
-            .await
-            .expect_err("registration deleted");
+    let err = Link::Recovery
+        .finish(&h, started)
+        .await
+        .expect_err("registration deleted");
 
-        assert!(
-            matches!(err, Error::InvalidPasskeyChallenge),
-            "{link:?}: {err:?}"
-        );
-        assert_eq!(
-            passkey_count(&h, user.id).await,
-            passkeys_before,
-            "{link:?}"
-        );
-    }
+    assert!(matches!(err, Error::InvalidPasskeyChallenge), "{err:?}");
+    assert_eq!(passkey_count(&h, user.id).await, passkeys_before);
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -350,11 +337,16 @@ enum Finish {
     AddPasskey,
 }
 
-// The session is the user's, so a finish as an added passkey has one to present.
+// A session is returned alongside so a finish as an added passkey always has one to present.
 async fn start(
     h: &Harness,
     started: Started,
-) -> (User, ResolvedSession, String, CreationChallengeResponse) {
+) -> (
+    Option<User>,
+    ResolvedSession,
+    String,
+    CreationChallengeResponse,
+) {
     let link = match started {
         Started::Signup => Link::Signup,
         Started::Recovery => Link::Recovery,
@@ -366,12 +358,18 @@ async fn start(
                 .start_passkey_registration(&session, None, request_context())
                 .await
                 .expect("start_registration");
-            return (user, session, challenge_id, options);
+            return (Some(user), session, challenge_id, options);
         }
     };
     let (user, token) = link.issue(h).await;
     let started = link.redeem(h, &token).await.expect("redeem");
-    let session = session_for(h, &user).await;
+    let session = match &user {
+        Some(user) => session_for(h, user).await,
+        None => {
+            let bystander = provision_user(h, "bystander@example.com").await;
+            session_for(h, &bystander).await
+        }
+    };
     (user, session, started.challenge_id, started.options)
 }
 
@@ -422,17 +420,21 @@ enum Starter {
 
 impl Starter {
     async fn ready(h: &Harness, started: Started) -> (User, Starter) {
-        let link = match started {
-            Started::Signup => Link::Signup,
-            Started::Recovery => Link::Recovery,
+        match started {
+            Started::Recovery => {
+                let (user, token) = Link::Recovery.issue(h).await;
+                (
+                    user.expect("recovery has a user"),
+                    Starter::Link(Link::Recovery, token),
+                )
+            }
             Started::AddPasskey => {
                 let user = provision_user(h, "alice@example.com").await;
                 let session = session_for(h, &user).await;
-                return (user, Starter::Session(Box::new(session)));
+                (user, Starter::Session(Box::new(session)))
             }
-        };
-        let (user, token) = link.issue(h).await;
-        (user, Starter::Link(link, token))
+            Started::Signup => panic!("signup has no user to lock out"),
+        }
     }
 
     async fn start(&self, h: &Harness) -> Result<(), Error> {
@@ -449,7 +451,7 @@ impl Starter {
 
 #[tokio::test]
 async fn a_registration_started_while_its_owner_is_locked_out_does_not_survive() {
-    for started in [Started::Signup, Started::Recovery, Started::AddPasskey] {
+    for started in [Started::Recovery, Started::AddPasskey] {
         for lock_out in LOCK_OUTS {
             let h = Harness::fresh();
             let (user, starter) = Starter::ready(&h, started).await;
@@ -490,7 +492,7 @@ async fn a_registration_started_while_its_owner_is_locked_out_does_not_survive()
                         }),
                         "{case}: {audited:?}"
                     );
-                    assert!(!audited.contains(&link.redeemed(&user)), "{case}");
+                    assert!(!audited.contains(&link.redeemed(Some(&user))), "{case}");
                 }
                 (Starter::Session(_), LockOut::Disable) => assert!(
                     matches!(result, Err(Error::UserDisabled)),
@@ -511,32 +513,17 @@ async fn a_registration_started_while_its_owner_is_locked_out_does_not_survive()
     }
 }
 
-// The write a lock-out lands during, once the redemption has checked the owner.
-#[derive(Debug, Clone, Copy)]
-enum HeldWrite {
-    SignupMark,
-    Passkey,
-}
-
 #[tokio::test]
 async fn a_passkey_registered_while_its_owner_is_locked_out_does_not_survive() {
-    let cases = [
-        (Started::Signup, HeldWrite::SignupMark),
-        (Started::Signup, HeldWrite::Passkey),
-        (Started::Recovery, HeldWrite::Passkey),
-        (Started::AddPasskey, HeldWrite::Passkey),
-    ];
-    for (started, write) in cases {
+    for started in [Started::Recovery, Started::AddPasskey] {
         for lock_out in LOCK_OUTS {
             let h = Harness::fresh();
             let (user, session, challenge_id, options) = start(&h, started).await;
+            let user = user.expect("owned registration has a user");
             let response = authenticator().do_registration(options);
             let audited_before = h.audit.events().len();
 
-            let held = match write {
-                HeldWrite::SignupMark => h.user_store.hold_next_signup_mark(),
-                HeldWrite::Passkey => h.passkey_store.hold_next_passkey_write(),
-            };
+            let held = h.passkey_store.hold_next_passkey_write();
             let result = locked_out_during(
                 &h,
                 held,
@@ -546,7 +533,7 @@ async fn a_passkey_registered_while_its_owner_is_locked_out_does_not_survive() {
             )
             .await;
 
-            let case = format!("{started:?} racing {lock_out:?} at {write:?}");
+            let case = format!("{started:?} racing {lock_out:?}");
             // Refused as if the lock-out had come before the redemption checked the owner.
             let refusal = match lock_out {
                 LockOut::Disable => Some((
@@ -596,8 +583,9 @@ async fn a_passkey_registered_while_its_owner_is_locked_out_does_not_survive() {
 async fn assert_refused_as_wrong_purpose(started: Started, finished_as: Finish) {
     let h = Harness::fresh();
     let (user, session, challenge_id, options) = start(&h, started).await;
-    let passkeys_before = passkey_count(&h, user.id).await;
-    let sessions_before = session_count(&h, user.id).await;
+    let subject_id = user.as_ref().map(|u| u.id);
+    let passkeys_before = passkey_count(&h, session.user_id).await;
+    let sessions_before = session_count(&h, session.user_id).await;
     let emails_before = h.email.sent().len();
     let audited_before = h.audit.events().len();
 
@@ -611,12 +599,12 @@ async fn assert_refused_as_wrong_purpose(started: Started, finished_as: Finish) 
         "{started:?} finished as {finished_as:?}: got {err:?}",
     );
     assert_eq!(
-        passkey_count(&h, user.id).await,
+        passkey_count(&h, session.user_id).await,
         passkeys_before,
         "{started:?} finished as {finished_as:?}: no passkey stored",
     );
     assert_eq!(
-        session_count(&h, user.id).await,
+        session_count(&h, session.user_id).await,
         sessions_before,
         "{started:?} finished as {finished_as:?}: no session issued",
     );
@@ -628,7 +616,7 @@ async fn assert_refused_as_wrong_purpose(started: Started, finished_as: Finish) 
     assert_eq!(
         kinds(&h.audit.events()[audited_before..]),
         vec![AuditEventKind::RedemptionFailed {
-            user_id: Some(user.id),
+            user_id: subject_id,
             secret: SecretKind::RegistrationChallenge,
             reason: RedemptionFailureReason::WrongPurpose,
         }],
@@ -685,14 +673,20 @@ async fn wrong_purpose_finish_burns_the_challenge() {
 async fn a_pending_email_link_registration_cannot_be_finished_from_what_the_store_holds() {
     for link in LINKS {
         let h = Harness::fresh();
-        let (user, token) = link.issue(&h).await;
+        let (existing, token) = link.issue(&h).await;
         let started = link.redeem(&h, &token).await.expect("redeem");
+        let expected_user_id = existing.as_ref().map(|u| u.id).unwrap_or_else(|| {
+            UserId(
+                Uuid::from_slice(started.options.public_key.user.id.as_ref())
+                    .expect("signup user handle is a UUID"),
+            )
+        });
 
         // Someone who can only read the expiring store takes the row and builds registration
         // options from it: its user, its challenge, and every encoding of its stored key.
         let row = h
             .challenges
-            .list_registrations_for_user(user.id)
+            .list_registrations_for_user(expected_user_id)
             .await
             .expect("read the store")
             .remove(0);
@@ -750,6 +744,6 @@ async fn a_pending_email_link_registration_cannot_be_finished_from_what_the_stor
 
         // The user's own ceremony is untouched and still finishes.
         let outcome = link.finish(&h, started).await.expect("user finishes");
-        assert_eq!(outcome.user.id, user.id, "{link:?}");
+        assert_eq!(outcome.user.id, expected_user_id, "{link:?}");
     }
 }

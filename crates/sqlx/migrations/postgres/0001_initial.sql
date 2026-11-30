@@ -1,7 +1,6 @@
 CREATE TABLE users (
     id BYTEA PRIMARY KEY,
     email TEXT UNIQUE,
-    signed_up_at TIMESTAMPTZ,
     status TEXT NOT NULL DEFAULT 'active',
     disabled_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL,
@@ -26,17 +25,17 @@ CREATE INDEX idx_sessions_user_id ON sessions(user_id);
 CREATE INDEX idx_sessions_expires_at ON sessions(expires_at);
 
 CREATE TABLE email_links (
-    token_hash BYTEA NOT NULL,
+    id BYTEA PRIMARY KEY,
+    token_hash BYTEA NOT NULL UNIQUE,
     purpose TEXT NOT NULL,
-    user_id BYTEA NOT NULL,
+    user_id BYTEA,
     owner_email TEXT,
     new_email TEXT,
     session_id BYTEA,
     created_at TIMESTAMPTZ NOT NULL,
     expires_at TIMESTAMPTZ NOT NULL,
-    PRIMARY KEY (user_id, purpose)
+    UNIQUE (user_id, purpose)
 );
-CREATE UNIQUE INDEX idx_email_links_token_hash ON email_links(token_hash);
 CREATE INDEX idx_email_links_expires_at ON email_links(expires_at);
 
 CREATE TABLE passkeys (

@@ -58,13 +58,12 @@ macro_rules! sqlx_stores {
                 user: $crate::stores::__reexport::User,
             ) -> $crate::stores::__reexport::StorageResult<()> {
                 let sql = $ph(
-                    "INSERT INTO users (id, email, signed_up_at, status, disabled_at, created_at, updated_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO users (id, email, status, disabled_at, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?)",
                 );
                 ::sqlx::query(::sqlx::AssertSqlSafe(sql))
                     .bind($crate::common::uuid_to_bytes(user.id.0))
                     .bind(&user.email)
-                    .bind($ts(user.signed_up_at)?)
                     .bind($crate::stores::__reexport::user_status_to_str(&user.status))
                     .bind($ts(user.status.disabled_at())?)
                     .bind($ts(user.created_at)?)
@@ -82,7 +81,7 @@ macro_rules! sqlx_stores {
                 Option<$crate::stores::__reexport::User>,
             > {
                 let sql = $ph(
-                    "SELECT id, email, signed_up_at, status, disabled_at, created_at, updated_at
+                    "SELECT id, email, status, disabled_at, created_at, updated_at
                      FROM users WHERE id = ?",
                 );
                 let row = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
@@ -100,7 +99,7 @@ macro_rules! sqlx_stores {
                 Option<$crate::stores::__reexport::User>,
             > {
                 let sql = $ph(
-                    "SELECT id, email, signed_up_at, status, disabled_at, created_at, updated_at
+                    "SELECT id, email, status, disabled_at, created_at, updated_at
                      FROM users WHERE email = ?",
                 );
                 let row = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
@@ -154,25 +153,6 @@ macro_rules! sqlx_stores {
                 Ok(())
             }
 
-            async fn mark_signed_up(
-                &self,
-                id: $crate::stores::__reexport::UserId,
-                at: $crate::stores::__reexport::Timestamp,
-            ) -> $crate::stores::__reexport::StorageResult<()> {
-                let sql = $ph("UPDATE users SET signed_up_at = ?, updated_at = ? WHERE id = ?");
-                let result = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
-                    .bind($ts(at)?)
-                    .bind($ts(at)?)
-                    .bind($crate::common::uuid_to_bytes(id.0))
-                    .execute(&self.pool)
-                    .await
-                    .map_err($crate::common::storage_err)?;
-                if result.rows_affected() == 0 {
-                    return Err($crate::stores::__reexport::StorageError::not_found("user not found"));
-                }
-                Ok(())
-            }
-
             async fn delete_user(
                 &self,
                 id: $crate::stores::__reexport::UserId,
@@ -197,7 +177,6 @@ macro_rules! sqlx_stores {
             Ok($crate::stores::__reexport::User {
                 id: $crate::stores::__reexport::UserId($crate::common::uuid_from_row(id_bytes)?),
                 email: row.try_get("email").map_err($crate::common::storage_err)?,
-                signed_up_at: $read_opt_ts(&row, "signed_up_at")?,
                 status: $crate::stores::__reexport::user_status_from_parts(
                     &status_str,
                     disabled_at,
@@ -469,15 +448,47 @@ macro_rules! sqlx_stores {
 
         #[::async_trait::async_trait]
         impl $crate::stores::__reexport::EmailLinkStore for EmailLinkStoreImpl {
+            async fn put_link(
+                &self,
+                link: $crate::stores::__reexport::EmailLink,
+            ) -> $crate::stores::__reexport::StorageResult<()> {
+                if link.user_id().is_some() {
+                    return Err($crate::stores::__reexport::StorageError::msg(
+                        "put_link is for unowned links; use replace_link for user-owned links",
+                    ));
+                }
+                let sql = $ph(
+                    "INSERT INTO email_links (id, token_hash, purpose, user_id, owner_email, new_email, session_id, created_at, expires_at)
+                     VALUES (?, ?, ?, NULL, ?, NULL, NULL, ?, ?)",
+                );
+                ::sqlx::query(::sqlx::AssertSqlSafe(sql))
+                    .bind($crate::common::new_row_id_bytes())
+                    .bind($crate::common::token_hash_bytes(&link.token_hash))
+                    .bind($crate::common::purpose_to_str(link.purpose()))
+                    .bind(link.kind.owner_email())
+                    .bind($ts(link.created_at)?)
+                    .bind($ts(link.expires_at)?)
+                    .execute(&self.pool)
+                    .await
+                    .map_err($crate::common::storage_err)?;
+                Ok(())
+            }
+
             async fn replace_link(
                 &self,
                 link: $crate::stores::__reexport::EmailLink,
             ) -> $crate::stores::__reexport::StorageResult<()> {
+                let Some(owner) = link.user_id() else {
+                    return Err($crate::stores::__reexport::StorageError::msg(
+                        "replace_link requires a user-owned link; use put_link for unowned links",
+                    ));
+                };
                 $crate::stores::sqlx_replace_link! {
                     $replace_link,
                     pool: self.pool,
                     ph: $ph,
                     timestamp: $ts,
+                    owner: owner,
                     link: link,
                 }
             }
@@ -535,7 +546,16 @@ macro_rules! sqlx_stores {
             use ::sqlx::Row as _;
             let hash_bytes: Vec<u8> = row.try_get("token_hash").map_err($crate::common::storage_err)?;
             let purpose_str: String = row.try_get("purpose").map_err($crate::common::storage_err)?;
-            let user_id_bytes: Vec<u8> = row.try_get("user_id").map_err($crate::common::storage_err)?;
+            let user_id_bytes: Option<Vec<u8>> =
+                row.try_get("user_id").map_err($crate::common::storage_err)?;
+            let user_id = user_id_bytes
+                .map($crate::common::uuid_from_row)
+                .transpose()?
+                .map($crate::stores::__reexport::UserId);
+            let owner_email: Option<String> =
+                row.try_get("owner_email").map_err($crate::common::storage_err)?;
+            let new_email: Option<String> =
+                row.try_get("new_email").map_err($crate::common::storage_err)?;
             let session_id_bytes: Option<Vec<u8>> =
                 row.try_get("session_id").map_err($crate::common::storage_err)?;
             let session_id = session_id_bytes
@@ -544,13 +564,13 @@ macro_rules! sqlx_stores {
                 .map($crate::stores::__reexport::SessionId);
             Ok($crate::stores::__reexport::EmailLink {
                 token_hash: $crate::common::token_hash_from_bytes(&hash_bytes)?,
-                purpose: $crate::common::purpose_from_str(&purpose_str)?,
-                user_id: $crate::stores::__reexport::UserId(
-                    $crate::common::uuid_from_row(user_id_bytes)?,
-                ),
-                owner_email: row.try_get("owner_email").map_err($crate::common::storage_err)?,
-                new_email: row.try_get("new_email").map_err($crate::common::storage_err)?,
-                session_id,
+                kind: $crate::common::email_link_kind_from_parts(
+                    &purpose_str,
+                    user_id,
+                    owner_email,
+                    new_email,
+                    session_id,
+                )?,
                 created_at: $read_ts(&row, "created_at")?,
                 expires_at: $read_ts(&row, "expires_at")?,
             })
@@ -979,15 +999,17 @@ macro_rules! sqlx_replace_link {
         pool: $pool:expr,
         ph: $ph:path,
         timestamp: $ts:path,
+        owner: $owner:expr,
         link: $link:expr $(,)?
     ) => {{
         let link = $link;
         let session_id = link
-            .session_id
+            .kind
+            .session_id()
             .map(|id| $crate::common::uuid_to_bytes(id.0));
         let sql = $ph(
-            "INSERT INTO email_links (token_hash, purpose, user_id, owner_email, new_email, session_id, created_at, expires_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            "INSERT INTO email_links (id, token_hash, purpose, user_id, owner_email, new_email, session_id, created_at, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (user_id, purpose) DO UPDATE SET
                  token_hash = excluded.token_hash,
                  owner_email = excluded.owner_email,
@@ -997,11 +1019,12 @@ macro_rules! sqlx_replace_link {
                  expires_at = excluded.expires_at",
         );
         ::sqlx::query(::sqlx::AssertSqlSafe(sql))
+            .bind($crate::common::new_row_id_bytes())
             .bind($crate::common::token_hash_bytes(&link.token_hash))
-            .bind($crate::common::purpose_to_str(link.purpose))
-            .bind($crate::common::uuid_to_bytes(link.user_id.0))
-            .bind(&link.owner_email)
-            .bind(&link.new_email)
+            .bind($crate::common::purpose_to_str(link.purpose()))
+            .bind($crate::common::uuid_to_bytes($owner.0))
+            .bind(link.kind.owner_email())
+            .bind(link.kind.new_email())
             .bind(&session_id)
             .bind($ts(link.created_at)?)
             .bind($ts(link.expires_at)?)
@@ -1015,6 +1038,7 @@ macro_rules! sqlx_replace_link {
         pool: $pool:expr,
         ph: $ph:path,
         timestamp: $ts:path,
+        owner: $owner:expr,
         link: $link:expr $(,)?
     ) => {{
         let link = $link;
@@ -1022,45 +1046,54 @@ macro_rules! sqlx_replace_link {
         // another user's link instead of being refused. Deleting, then inserting, in one
         // transaction deadlocks: the delete of an absent row locks the index gap that every
         // concurrent replace's insert then waits on, even another user's.
-        let user_id = $crate::common::uuid_to_bytes(link.user_id.0);
-        let purpose = $crate::common::purpose_to_str(link.purpose);
+        let user_id = $crate::common::uuid_to_bytes($owner.0);
+        let purpose = $crate::common::purpose_to_str(link.purpose());
         let session_id = link
-            .session_id
+            .kind
+            .session_id()
             .map(|id| $crate::common::uuid_to_bytes(id.0));
         let update_sql = $ph(
             "UPDATE email_links SET token_hash = ?, owner_email = ?, new_email = ?, session_id = ?, created_at = ?, expires_at = ?
              WHERE user_id = ? AND purpose = ?",
         );
         let insert_sql = $ph(
-            "INSERT INTO email_links (token_hash, purpose, user_id, owner_email, new_email, session_id, created_at, expires_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO email_links (id, token_hash, purpose, user_id, owner_email, new_email, session_id, created_at, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         );
-        let mut attempts = 0;
+        let mut unique_retries = 0;
+        let mut deadlock_retries = 0;
         loop {
-            attempts += 1;
             let updated = ::sqlx::query(::sqlx::AssertSqlSafe(update_sql.clone()))
                 .bind($crate::common::token_hash_bytes(&link.token_hash))
-                .bind(&link.owner_email)
-                .bind(&link.new_email)
+                .bind(link.kind.owner_email())
+                .bind(link.kind.new_email())
                 .bind(&session_id)
                 .bind($ts(link.created_at)?)
                 .bind($ts(link.expires_at)?)
                 .bind(&user_id)
                 .bind(purpose)
                 .execute(&$pool)
-                .await
-                .map_err($crate::common::storage_err)?;
+                .await;
+            let updated = match updated {
+                Ok(updated) => updated,
+                Err(e) if deadlock_retries < 32 && $crate::common::is_mysql_deadlock(&e) => {
+                    deadlock_retries += 1;
+                    continue;
+                }
+                Err(e) => break Err($crate::common::storage_err(e)),
+            };
             // sqlx connects with CLIENT_FOUND_ROWS, so this counts the rows matched, even
             // when an identical link left them unchanged.
             if updated.rows_affected() > 0 {
                 break Ok(());
             }
             let inserted = ::sqlx::query(::sqlx::AssertSqlSafe(insert_sql.clone()))
+                .bind($crate::common::new_row_id_bytes())
                 .bind($crate::common::token_hash_bytes(&link.token_hash))
                 .bind(purpose)
                 .bind(&user_id)
-                .bind(&link.owner_email)
-                .bind(&link.new_email)
+                .bind(link.kind.owner_email())
+                .bind(link.kind.new_email())
                 .bind(&session_id)
                 .bind($ts(link.created_at)?)
                 .bind($ts(link.expires_at)?)
@@ -1068,13 +1101,20 @@ macro_rules! sqlx_replace_link {
                 .await;
             match inserted {
                 Ok(_) => break Ok(()),
+                // Concurrent inserts for the same secondary unique key `(user_id, purpose)` can
+                // deadlock in InnoDB before one wins and the next loop updates it.
+                Err(e) if deadlock_retries < 32 && $crate::common::is_mysql_deadlock(&e) => {
+                    deadlock_retries += 1;
+                    continue;
+                }
                 // A concurrent replace inserted the owner's row first, so update that row
                 // instead. A colliding token hash keeps failing and is refused once the
                 // attempts run out.
                 Err(e)
-                    if attempts < 3
+                    if unique_retries < 3
                         && e.as_database_error().is_some_and(|db| db.is_unique_violation()) =>
                 {
+                    unique_retries += 1;
                     continue;
                 }
                 Err(e) => break Err($crate::common::storage_err(e)),

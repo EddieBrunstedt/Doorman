@@ -5,14 +5,15 @@ use doorman_core::Error;
 use doorman_core::audit::{AuditEventKind, RedemptionFailureReason, SecretKind};
 use doorman_core::clock::Clock;
 use doorman_core::destructive::{CurrentSession, DestructiveAction};
-use doorman_core::session::{SessionConfig, SessionExpiry, hash_token};
+use doorman_core::session::{RequestTransport, SessionConfig, SessionExpiry, hash_token};
 use doorman_core::storage::{PasskeyChallengeStore, UserStatus, UserStore};
 use doorman_test_support::{lifetime, request_context};
 
 use crate::common::{
-    Harness, NeverDelivers, USER_URL, assert_last_redemption_unknown, authenticator, kinds,
-    last_email_change_token, logged_in_user, make_user, operator, passkey_count, provision_user,
-    session_count, session_for, session_in_cool_down_for, token_from_email, within_deadline,
+    Harness, NeverDelivers, SIGNUP_URL, USER_URL, assert_last_redemption_unknown, authenticator,
+    kinds, last_email_change_token, logged_in_user, make_user, operator, passkey_count,
+    provision_user, session_count, session_for, session_in_cool_down_for, token_from_email,
+    within_deadline,
 };
 
 #[tokio::test]
@@ -200,7 +201,7 @@ async fn email_change_confirm_refuses_address_claimed_since_request() {
 }
 
 #[tokio::test]
-async fn signup_losing_the_race_to_an_email_change_succeeds_silently() {
+async fn signup_finish_losing_the_race_to_an_email_change_is_refused() {
     let h = Harness::fresh();
     let user = provision_user(&h, "owner@example.com").await;
     let session = session_for(&h, &user).await;
@@ -216,33 +217,59 @@ async fn signup_losing_the_race_to_an_email_change_succeeds_silently() {
         .await
         .expect("request email change");
     h.drain().await;
-    let token = last_email_change_token(&h);
+    let change_token = last_email_change_token(&h);
+
+    h.signup
+        .request_signup("wanted@example.com", None, request_context())
+        .await
+        .expect("request signup");
+    h.drain().await;
+    let signup_mail = h
+        .email
+        .sent()
+        .into_iter()
+        .rev()
+        .find(|e| e.subject == "Finish signing up")
+        .expect("signup link queued");
+    let started = h
+        .signup
+        .redeem_signup_link(
+            &token_from_email(&signup_mail.body_text, SIGNUP_URL),
+            request_context(),
+        )
+        .await
+        .expect("redeem signup link");
+    let attestation = authenticator().do_registration(started.options);
 
     let held = h.user_store.hold_next_user_create();
-    let (signed_up, confirmed) = within_deadline(async {
-        let signed_up = h
-            .signup
-            .request_signup("wanted@example.com", None, request_context())
-            .await;
-        // Wait until the background signup task has passed `find_by_email` and is about to create.
-        held.wait().await;
-        let confirmed = h.user.confirm_email_change(&token, request_context()).await;
-        held.wait().await;
-        h.drain().await;
-        (signed_up, confirmed)
+    let (finished, confirmed) = within_deadline(async {
+        tokio::join!(
+            h.signup.finish_signup(
+                &started.challenge_id,
+                &attestation,
+                None,
+                RequestTransport::Cookie,
+                request_context(),
+            ),
+            async {
+                // Wait until `finish_signup` has verified the attestation and is about to create
+                // the user row, then claim the address via email change before letting it proceed.
+                held.wait().await;
+                let confirmed = h
+                    .user
+                    .confirm_email_change(&change_token, request_context())
+                    .await;
+                held.wait().await;
+                confirmed
+            },
+        )
     })
     .await;
 
     let updated = confirmed.expect("the confirm lands first");
     assert_eq!(updated.user.email.as_deref(), Some("wanted@example.com"));
-    signed_up.expect("the signup that lost the race still succeeds");
-    assert!(
-        h.email
-            .sent()
-            .iter()
-            .all(|e| e.to != "wanted@example.com" || e.subject == "Confirm your new email address"),
-        "no signup link goes to the claimed address",
-    );
+    let err = finished.expect_err("the signup that lost the race is refused");
+    assert!(matches!(err, Error::InvalidPasskeyChallenge), "{err:?}");
     let owner = h
         .users
         .find_user_by_email("wanted@example.com")
@@ -250,6 +277,7 @@ async fn signup_losing_the_race_to_an_email_change_succeeds_silently() {
         .expect("find holder")
         .expect("the confirmed user holds the address");
     assert_eq!(owner.id, user.id);
+    assert_eq!(passkey_count(&h, user.id).await, 1);
 }
 
 #[tokio::test]

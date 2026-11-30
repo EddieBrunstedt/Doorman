@@ -40,7 +40,7 @@ pub use crate::signup::{
     OpenSignupPolicy, SignupConfig, SignupDecision, SignupManager, SignupPolicy,
 };
 pub use crate::storage::{
-    AuthenticationPurpose, DpopProofId, DpopProofStore, EmailLink, EmailLinkPurpose,
+    AuthenticationPurpose, DpopProofId, DpopProofStore, EmailLink, EmailLinkKind, EmailLinkPurpose,
     EmailLinkStore, ExpiringStores, PasskeyChallengeStore, PasskeyStore, PasskeySummary,
     RecordStores, RegistrationPurpose, Session, SessionId, SessionStore, SessionSummary,
     SessionTransport, Storage, StoredPasskey, StoredPasskeyAuthentication,

@@ -21,6 +21,7 @@ enum Link {
 }
 
 const LINKS: [Link; 3] = [Link::Signup, Link::Recovery, Link::EmailChange];
+const OWNED_LINKS: [Link; 2] = [Link::Recovery, Link::EmailChange];
 
 impl Link {
     fn secret(self) -> SecretKind {
@@ -43,26 +44,14 @@ impl Link {
         self.template().split('{').next().expect("template prefix")
     }
 
-    // Signup creates the user it sends a link to, so its owner already holds one.
     async fn owner(self, h: &Harness) -> User {
         match self {
-            Link::Signup => {
-                h.signup
-                    .request_signup("new@example.com", None, request_context())
-                    .await
-                    .expect("request signup");
-                h.drain().await;
-                h.users
-                    .find_user_by_email("new@example.com")
-                    .await
-                    .expect("find user")
-                    .expect("signup provisioned the user")
-            }
+            Link::Signup => provision_user(h, "new@example.com").await,
             Link::Recovery | Link::EmailChange => provision_user(h, "alice@example.com").await,
         }
     }
 
-    async fn request(self, h: &Harness, owner: &User) -> Result<(), Error> {
+    async fn request(self, h: &Harness, owner: Option<&User>) -> Result<(), Error> {
         let context = request_context();
         match self {
             Link::Signup => {
@@ -80,6 +69,7 @@ impl Link {
                 Ok(())
             }
             Link::EmailChange => {
+                let owner = owner.expect("email change requires an existing owner");
                 h.session_manager
                     .perform(
                         &session_for(h, owner).await,
@@ -96,9 +86,12 @@ impl Link {
         }
     }
 
-    async fn issue(self, h: &Harness) -> (UserId, String) {
-        let owner = self.owner(h).await;
-        self.request(h, &owner).await.expect("request link");
+    async fn issue(self, h: &Harness) -> (Option<UserId>, String) {
+        let owner = match self {
+            Link::Signup => None,
+            Link::Recovery | Link::EmailChange => Some(self.owner(h).await),
+        };
+        self.request(h, owner.as_ref()).await.expect("request link");
         let email = h
             .email
             .sent()
@@ -107,7 +100,7 @@ impl Link {
             .find(|e| e.body_text.contains(self.mail_prefix()))
             .expect("link sent");
         (
-            owner.id,
+            owner.map(|u| u.id),
             token_from_email(&email.body_text, self.template()),
         )
     }
@@ -177,12 +170,7 @@ async fn a_link_presented_for_another_purpose_is_refused_and_redeemed() {
                 "{issued:?} link at {other:?}"
             );
             assert!(
-                audited_failure(
-                    &h,
-                    other,
-                    Some(owner),
-                    RedemptionFailureReason::WrongPurpose
-                ),
+                audited_failure(&h, other, owner, RedemptionFailureReason::WrongPurpose),
                 "{issued:?} link at {other:?}"
             );
 
@@ -228,7 +216,7 @@ async fn an_expired_link_is_refused_without_an_email() {
         assert!(matches!(err, Error::InvalidEmailLink), "{link:?}");
         assert_eq!(h.email.sent().len(), mail_before, "{link:?}");
         assert!(
-            audited_failure(&h, link, Some(owner), RedemptionFailureReason::Expired),
+            audited_failure(&h, link, owner, RedemptionFailureReason::Expired),
             "{link:?}"
         );
     }
@@ -258,9 +246,10 @@ async fn a_tampered_link_is_refused_and_the_real_one_still_redeems() {
 
 #[tokio::test]
 async fn a_link_is_refused_once_its_owners_email_address_has_changed() {
-    for link in LINKS {
+    for link in OWNED_LINKS {
         let h = Harness::fresh();
         let (owner, token) = link.issue(&h).await;
+        let owner = owner.expect("owned link has a user");
         h.users
             .set_user_email(owner, "moved@example.com", h.clock.now())
             .await
@@ -284,7 +273,7 @@ async fn no_link_is_issued_to_a_disabled_user() {
         disable(&h, owner.id).await;
         let mail_before = h.email.sent().len();
 
-        let result = link.request(&h, &owner).await;
+        let result = link.request(&h, Some(&owner)).await;
 
         assert_eq!(h.email.sent().len(), mail_before, "{link:?}");
         result.expect("silent ok");
@@ -296,9 +285,10 @@ async fn no_link_is_issued_to_a_disabled_user() {
 
 #[tokio::test]
 async fn a_link_is_refused_while_its_owner_is_disabled() {
-    for link in LINKS {
+    for link in OWNED_LINKS {
         let h = Harness::fresh();
         let (owner, token) = link.issue(&h).await;
+        let owner = owner.expect("owned link has a user");
         disable(&h, owner).await;
 
         let err = link.redeem(&h, &token).await.expect_err("owner disabled");
@@ -313,7 +303,7 @@ async fn a_link_is_refused_while_its_owner_is_disabled() {
 
 #[tokio::test]
 async fn a_link_issued_while_its_owner_is_locked_out_does_not_survive() {
-    for link in LINKS {
+    for link in OWNED_LINKS {
         for lock_out in LOCK_OUTS {
             let h = Harness::fresh();
             let owner = link.owner(&h).await;
@@ -323,7 +313,8 @@ async fn a_link_issued_while_its_owner_is_locked_out_does_not_survive() {
             // The lock-out lands while the new link is being written.
             let held = h.email_link_store.hold_next_link_write();
             let result =
-                locked_out_during(&h, held, lock_out, owner.id, link.request(&h, &owner)).await;
+                locked_out_during(&h, held, lock_out, owner.id, link.request(&h, Some(&owner)))
+                    .await;
 
             let case = format!("{link:?} racing {lock_out:?}");
             assert!(result.is_ok(), "{case}: got {result:?}");
@@ -359,9 +350,10 @@ async fn a_link_issued_while_its_owner_is_locked_out_does_not_survive() {
 
 #[tokio::test]
 async fn a_link_from_before_a_disable_is_refused_after_an_enable() {
-    for link in LINKS {
+    for link in OWNED_LINKS {
         let h = Harness::fresh();
         let (owner, token) = link.issue(&h).await;
+        let owner = owner.expect("owned link has a user");
         h.operator
             .disable(owner, operator())
             .await

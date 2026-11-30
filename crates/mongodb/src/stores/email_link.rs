@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use doorman_core::error::StorageResult;
+use doorman_core::error::{StorageError, StorageResult};
 use doorman_core::storage::{EmailLink, EmailLinkStore, TokenHash, UserId};
 use jiff::Timestamp;
 use mongodb::bson::doc;
@@ -19,7 +19,25 @@ impl MongoEmailLinkStore {
 
 #[async_trait]
 impl EmailLinkStore for MongoEmailLinkStore {
+    async fn put_link(&self, link: EmailLink) -> StorageResult<()> {
+        if link.user_id().is_some() {
+            return Err(StorageError::msg(
+                "put_link is for unowned links; use replace_link for user-owned links",
+            ));
+        }
+        self.coll
+            .insert_one(model::email_link_to_doc(&link))
+            .await
+            .map_err(err)?;
+        Ok(())
+    }
+
     async fn replace_link(&self, link: EmailLink) -> StorageResult<()> {
+        if link.user_id().is_none() {
+            return Err(StorageError::msg(
+                "replace_link requires a user-owned link; use put_link for unowned links",
+            ));
+        }
         self.coll
             .replace_one(
                 doc! { "_id": email_link_id(&link) },

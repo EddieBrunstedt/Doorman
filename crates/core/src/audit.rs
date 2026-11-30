@@ -172,13 +172,9 @@ pub enum AuditEventKind {
     PasskeyRenamed {
         user_id: UserId,
     },
-    SignupRequested {
-        user_id: UserId,
-    },
+    SignupRequested,
     SignupDenied,
-    SignupLinkRedeemed {
-        user_id: UserId,
-    },
+    SignupLinkRedeemed,
     SignupFailed {
         user_id: UserId,
         reason: SignupFailureReason,
@@ -255,8 +251,6 @@ impl AuditEventKind {
             | Self::PasskeyAdded { user_id }
             | Self::PasskeyRemoved { user_id, .. }
             | Self::PasskeyRenamed { user_id }
-            | Self::SignupRequested { user_id }
-            | Self::SignupLinkRedeemed { user_id }
             | Self::SignupFailed { user_id, .. }
             | Self::RecoveryLinkRedeemed { user_id }
             | Self::EmailChangeRequested { user_id }
@@ -274,7 +268,10 @@ impl AuditEventKind {
             | Self::RecoveryRequested { user_id }
             | Self::RecoveryFailed { user_id, .. }
             | Self::RedemptionFailed { user_id, .. } => *user_id,
-            Self::SignupDenied | Self::RateLimited { .. } => None,
+            Self::SignupRequested
+            | Self::SignupDenied
+            | Self::SignupLinkRedeemed
+            | Self::RateLimited { .. } => None,
         }
     }
 
@@ -319,7 +316,6 @@ pub enum SignupFailureReason {
 pub enum RecoveryFailureReason {
     UnknownEmail,
     UserDisabled,
-    SignupUnfinished,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -347,7 +343,6 @@ pub enum RedemptionFailureReason {
     UserNotFound,
     UserDisabled,
     SignupFinished,
-    SignupUnfinished,
     EmailChanged,
 }
 

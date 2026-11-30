@@ -107,12 +107,14 @@ async fn request_before_signup_finished_sends_nothing_but_audits() {
         .await
         .expect("signup request");
     h.drain().await;
-    let user = h
-        .users
-        .find_user_by_email("alice@example.com")
-        .await
-        .expect("find user")
-        .expect("user present");
+    assert!(
+        h.users
+            .find_user_by_email("alice@example.com")
+            .await
+            .expect("find user")
+            .is_none(),
+        "no user exists before signup finishes",
+    );
     let mail_before = h.email.sent().len();
 
     h.recovery
@@ -124,14 +126,14 @@ async fn request_before_signup_finished_sends_nothing_but_audits() {
     assert_eq!(
         h.email.sent().len(),
         mail_before,
-        "no link sent to a user who never finished signup",
+        "no link sent to an address that never finished signup",
     );
     assert!(kinds(&h.audit.events()).iter().any(|k| matches!(
         k,
         AuditEventKind::RecoveryFailed {
-            reason: RecoveryFailureReason::SignupUnfinished,
-            user_id: Some(id),
-        } if *id == user.id,
+            reason: RecoveryFailureReason::UnknownEmail,
+            user_id: None,
+        },
     )));
 }
 

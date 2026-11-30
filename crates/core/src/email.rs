@@ -140,7 +140,7 @@ impl EmailSender for FileEmailSender {
 }
 
 pub trait EmailTemplates: Send + Sync {
-    fn signup_email(&self, _user: &User, url: &str) -> EmailContent {
+    fn signup_email(&self, _email: &str, url: &str) -> EmailContent {
         EmailContent {
             subject: "Finish signing up".to_string(),
             body_text: format!(
@@ -398,6 +398,17 @@ impl Mailer {
     ) -> EmailResult<()> {
         let email = render(self.templates.as_ref()).addressed_to(to);
         self.sender.send(email).await
+    }
+
+    pub(crate) async fn send_unowned_best_effort(
+        &self,
+        to: &str,
+        what: &'static str,
+        render: impl FnOnce(&dyn EmailTemplates) -> EmailContent,
+    ) {
+        if let Err(err) = self.send(to, render).await {
+            tracing::warn!(error = %err, "{what} email failed (best-effort)");
+        }
     }
 
     pub(crate) async fn send_to_best_effort(

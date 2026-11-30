@@ -30,7 +30,6 @@ fn user(email: &str) -> User {
     User {
         id: UserId::new(),
         email: Some(email.into()),
-        signed_up_at: Some(now),
         status: UserStatus::Active,
         created_at: now,
         updated_at: now,

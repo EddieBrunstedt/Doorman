@@ -104,16 +104,9 @@ impl UserStatus {
 pub struct User {
     pub id: UserId,
     pub email: Option<String>,
-    pub signed_up_at: Option<Timestamp>,
     pub status: UserStatus,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
-}
-
-impl User {
-    pub fn has_finished_signup(&self) -> bool {
-        self.signed_up_at.is_some()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -177,8 +170,6 @@ pub trait UserStore: Send + Sync {
     ) -> StorageResult<()>;
 
     async fn set_user_email(&self, id: UserId, email: &str, at: Timestamp) -> StorageResult<()>;
-
-    async fn mark_signed_up(&self, id: UserId, at: Timestamp) -> StorageResult<()>;
 
     async fn delete_user(&self, id: UserId) -> StorageResult<()>;
 }
@@ -378,19 +369,84 @@ pub enum EmailLinkPurpose {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EmailLinkKind {
+    Signup {
+        email: String,
+    },
+    Recovery {
+        user_id: UserId,
+        owner_email: Option<String>,
+    },
+    EmailChange {
+        user_id: UserId,
+        owner_email: Option<String>,
+        new_email: String,
+        session_id: SessionId,
+    },
+}
+
+impl EmailLinkKind {
+    pub fn purpose(&self) -> EmailLinkPurpose {
+        match self {
+            Self::Signup { .. } => EmailLinkPurpose::Signup,
+            Self::Recovery { .. } => EmailLinkPurpose::Recovery,
+            Self::EmailChange { .. } => EmailLinkPurpose::EmailChange,
+        }
+    }
+
+    pub fn user_id(&self) -> Option<UserId> {
+        match self {
+            Self::Signup { .. } => None,
+            Self::Recovery { user_id, .. } | Self::EmailChange { user_id, .. } => Some(*user_id),
+        }
+    }
+
+    pub fn owner_email(&self) -> Option<&str> {
+        match self {
+            Self::Signup { email } => Some(email.as_str()),
+            Self::Recovery { owner_email, .. } | Self::EmailChange { owner_email, .. } => {
+                owner_email.as_deref()
+            }
+        }
+    }
+
+    pub fn new_email(&self) -> Option<&str> {
+        match self {
+            Self::EmailChange { new_email, .. } => Some(new_email.as_str()),
+            Self::Signup { .. } | Self::Recovery { .. } => None,
+        }
+    }
+
+    pub fn session_id(&self) -> Option<SessionId> {
+        match self {
+            Self::EmailChange { session_id, .. } => Some(*session_id),
+            Self::Signup { .. } | Self::Recovery { .. } => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmailLink {
     pub token_hash: TokenHash,
-    pub user_id: UserId,
-    pub purpose: EmailLinkPurpose,
-    pub owner_email: Option<String>,
-    pub new_email: Option<String>,
-    pub session_id: Option<SessionId>,
+    pub kind: EmailLinkKind,
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
 }
 
+impl EmailLink {
+    pub fn purpose(&self) -> EmailLinkPurpose {
+        self.kind.purpose()
+    }
+
+    pub fn user_id(&self) -> Option<UserId> {
+        self.kind.user_id()
+    }
+}
+
 #[async_trait]
 pub trait EmailLinkStore: Send + Sync {
+    async fn put_link(&self, link: EmailLink) -> StorageResult<()>;
+
     async fn replace_link(&self, link: EmailLink) -> StorageResult<()>;
 
     async fn redeem_link(&self, hash: &TokenHash) -> StorageResult<Option<EmailLink>>;

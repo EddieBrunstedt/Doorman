@@ -10,10 +10,11 @@ use webauthn_rs::prelude::{
 use webauthn_rs_proto::ResidentKeyRequirement;
 
 use crate::assertion::PendingAssertion;
-use crate::audit::RedemptionFailureReason::WrongSession;
+use crate::audit::RedemptionFailureReason::{SignupFinished, WrongSession};
 use crate::audit::{Actor, SecretKind};
 use crate::clock::Clock;
 use crate::context::CoreDeps;
+use crate::email::EmailAddress;
 use crate::error::{Error, Result};
 use crate::lifetime::Lifetime;
 use crate::passkey::PasskeyConfig;
@@ -33,6 +34,12 @@ pub(crate) struct RedeemedRegistration {
     pub user: User,
     pub state: PasskeyRegistration,
     pub cool_down: RecoveryCoolDown,
+}
+
+pub(crate) struct RedeemedSignupRegistration {
+    pub user_id: UserId,
+    pub email: EmailAddress,
+    pub state: PasskeyRegistration,
 }
 
 #[derive(Clone)]
@@ -132,6 +139,41 @@ impl PasskeyChallenges {
             .await
     }
 
+    pub(crate) async fn issue_signup_registration(
+        &self,
+        email: &EmailAddress,
+    ) -> Result<(String, CreationChallengeResponse)> {
+        // The user row is created only once this ceremony finishes; the ID minted here becomes the
+        // credential's user handle and that user's ID.
+        let user_id = UserId::new();
+        let display_name = email.as_str();
+        let (mut ccr, state) = self
+            .webauthn
+            .start_passkey_registration(user_id.0, display_name, display_name, None)
+            .map_err(|e| Error::Webauthn(e.to_string()))?;
+        require_discoverable_credential(&mut ccr)?;
+        let state = RegistrationChallengeState {
+            session_id: None,
+            state,
+        };
+
+        let now = self.clock.now();
+        let (token, token_hash) = generate_token()?;
+        self.challenges
+            .put_registration(StoredPasskeyRegistration {
+                token_hash,
+                purpose: RegistrationPurpose::Signup,
+                user_id,
+                state: encode_state(&state)?,
+                owner_email: Some(email.as_str().to_owned()),
+                created_at: now,
+                expires_at: self.lifetime.ends(now),
+                recovery_cool_down_until: None,
+            })
+            .await?;
+        Ok((token, ccr))
+    }
+
     pub(crate) async fn issue_registration(
         &self,
         user: &User,
@@ -207,6 +249,57 @@ impl PasskeyChallenges {
                 "refused passkey registration left behind; its challenge was never handed out",
             );
         }
+    }
+
+    pub(crate) async fn redeem_signup_registration(
+        &self,
+        challenge_id: &str,
+        actor: &Actor,
+    ) -> Result<RedeemedSignupRegistration> {
+        let taken = self
+            .challenges
+            .take_registration(&hash_token(challenge_id))
+            .await?;
+        let (user_id, email, started_by, state) = self
+            .redeemer
+            .check(
+                taken,
+                RegistrationPurpose::Signup,
+                None,
+                |stored| {
+                    let RegistrationChallengeState { session_id, state } =
+                        decode_state(&stored.state)?;
+                    let raw_email = stored.owner_email.ok_or_else(|| {
+                        Error::Internal("signup registration carries no email".to_string())
+                    })?;
+                    let email = EmailAddress::parse(&raw_email)?;
+                    Ok((stored.user_id, email, session_id, state))
+                },
+                actor,
+            )
+            .await?;
+        if started_by.is_some() {
+            return Err(self
+                .redeemer
+                .refuse(SecretKind::RegistrationChallenge, None, WrongSession, actor)
+                .await);
+        }
+        Ok(RedeemedSignupRegistration {
+            user_id,
+            email,
+            state,
+        })
+    }
+
+    pub(crate) async fn refuse_signup_finished(&self, actor: &Actor) -> Error {
+        self.redeemer
+            .refuse(
+                SecretKind::RegistrationChallenge,
+                None,
+                SignupFinished,
+                actor,
+            )
+            .await
     }
 
     pub(crate) async fn redeem_registration(
