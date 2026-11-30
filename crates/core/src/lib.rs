@@ -33,7 +33,6 @@ pub mod purge;
 pub mod rate_limit;
 pub mod reauth;
 pub mod recovery;
-mod recovery_cool_down;
 mod redeem;
 pub mod relying_party;
 pub mod security_notice;

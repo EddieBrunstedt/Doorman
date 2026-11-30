@@ -5,16 +5,13 @@ use std::time::Duration;
 use doorman_core::audit::{
     AuditEventKind, RecoveryFailureReason, RedemptionFailureReason, SecretKind,
 };
-use doorman_core::clock::Clock;
 use doorman_core::destructive::DestructiveAction;
 use doorman_core::email::{EmailContent, EmailTemplates};
 use doorman_core::error::Error;
 use doorman_core::passkey::PasskeyConfig;
-use doorman_core::recovery::{CoolDownLength, RecoveryConfig};
-use doorman_core::session::{RequestTransport, SessionConfig};
-use doorman_core::storage::{PasskeyStore, User, UserStore};
-use doorman_test_support::{lifetime, request_context};
-use jiff::SignedDuration;
+use doorman_core::session::RequestTransport;
+use doorman_core::storage::{PasskeyStore, SessionStore, User, UserStore};
+use doorman_test_support::request_context;
 
 use crate::common::{
     Harness, NeverDelivers, RECOVERY_URL, authenticator, kinds, last_email_change_token, make_user,
@@ -496,139 +493,12 @@ impl EmailTemplates for BrandedEmails {
 }
 
 #[tokio::test]
-async fn recovery_cool_down_runs_from_the_later_of_redeem_and_finish() {
-    for (case, clock_step) in [
-        ("slow ceremony", SignedDuration::from_mins(4)),
-        ("clock stepped back", -SignedDuration::from_hours(1)),
-    ] {
-        let h = Harness::fresh();
-        let _ = provision_user(&h, "alice@example.com").await;
-
-        h.recovery
-            .request_recovery("alice@example.com", request_context())
-            .await
-            .expect("request");
-        h.drain().await;
-        let link = h
-            .email
-            .sent()
-            .into_iter()
-            .rev()
-            .find(|e| e.subject == "Recover access with a new passkey")
-            .expect("link queued");
-        let token = token_from_email(&link.body_text, RECOVERY_URL);
-
-        let redeemed_at = h.clock.now();
-        let started = h
-            .recovery
-            .redeem_recovery_link(&token, request_context())
-            .await
-            .expect("redeem");
-        let mut wa = authenticator();
-        let attestation = wa.do_registration(started.options);
-        h.clock.advance(clock_step);
-        let finished_at = h.clock.now();
-        let outcome = h
-            .recovery
-            .finish_recovery(
-                &started.challenge_id,
-                &attestation,
-                Some("backup device".into()),
-                RequestTransport::Cookie,
-                request_context(),
-            )
-            .await
-            .expect("finish");
-
-        let expected = redeemed_at.max(finished_at) + SignedDuration::from_hours(24);
-        assert_eq!(
-            outcome.session.session.recovery_cool_down_until,
-            Some(expected),
-            "{case}",
-        );
-        assert_eq!(
-            outcome.passkey.recovery_cool_down_until,
-            Some(expected),
-            "{case}"
-        );
-        let stored = h
-            .passkeys
-            .find_passkey_by_credential_id(&outcome.passkey.credential_id)
-            .await
-            .expect("find passkey")
-            .expect("passkey stored");
-        assert_eq!(stored.recovery_cool_down_until, Some(expected), "{case}");
-    }
-}
-
-#[tokio::test]
-async fn recovery_created_passkey_login_inherits_active_cool_down() {
-    let h = Harness::fresh();
-    let _ = provision_user(&h, "alice@example.com").await;
-
-    h.recovery
-        .request_recovery("alice@example.com", request_context())
-        .await
-        .expect("request");
-    h.drain().await;
-    let link = h
-        .email
-        .sent()
-        .into_iter()
-        .rev()
-        .find(|e| e.subject == "Recover access with a new passkey")
-        .expect("link queued");
-    let token = token_from_email(&link.body_text, RECOVERY_URL);
-    let started = h
-        .recovery
-        .redeem_recovery_link(&token, request_context())
-        .await
-        .expect("redeem");
-    let mut wa = authenticator();
-    let attestation = wa.do_registration(started.options);
-    let outcome = h
-        .recovery
-        .finish_recovery(
-            &started.challenge_id,
-            &attestation,
-            Some("recovery device".into()),
-            RequestTransport::Cookie,
-            request_context(),
-        )
-        .await
-        .expect("finish");
-
-    let (auth_id, options) = h
-        .passkey
-        .start_authentication(request_context())
-        .await
-        .expect("start auth");
-    let assertion = wa.do_authentication(options, &outcome.passkey.credential_id);
-    let issued = h
-        .passkey
-        .finish_authentication(
-            &auth_id,
-            &assertion,
-            RequestTransport::Cookie,
-            request_context(),
-        )
-        .await
-        .expect("finish auth")
-        .session;
-
-    assert_eq!(
-        issued.session.recovery_cool_down_until,
-        outcome.session.session.recovery_cool_down_until,
-    );
-    assert!(issued.session.is_in_recovery_cool_down());
-}
-
-#[tokio::test]
-async fn pre_existing_passkey_login_stays_outside_recovery_cool_down() {
+async fn a_recovery_leaves_the_users_other_passkeys_and_sessions_alone() {
     let h = Harness::fresh();
     let user = make_user(&h, "alice@example.com").await;
     let mut existing_wa = authenticator();
     let existing = register_passkey(&h, user.id, &mut existing_wa, Some("primary")).await;
+    let existing_session = session_for(&h, &user).await;
 
     h.recovery
         .request_recovery("alice@example.com", request_context())
@@ -661,7 +531,15 @@ async fn pre_existing_passkey_login_stays_outside_recovery_cool_down() {
         )
         .await
         .expect("finish");
-    assert!(outcome.session.session.is_in_recovery_cool_down());
+    assert_ne!(outcome.passkey.credential_id, existing.credential_id);
+    assert!(
+        h.sessions
+            .find_session_by_id(existing_session.id)
+            .await
+            .expect("find session")
+            .is_some(),
+        "the session from before the recovery stays live",
+    );
 
     let (auth_id, options) = h
         .passkey
@@ -680,230 +558,7 @@ async fn pre_existing_passkey_login_stays_outside_recovery_cool_down() {
         .await
         .expect("finish auth")
         .session;
-
-    assert_eq!(issued.session.recovery_cool_down_until, None);
-}
-
-#[tokio::test]
-async fn recovery_created_passkey_login_after_cool_down_carries_no_cool_down() {
-    let h = Harness::fresh();
-    let user = make_user(&h, "alice@example.com").await;
-
-    h.recovery
-        .request_recovery("alice@example.com", request_context())
-        .await
-        .expect("request");
-    h.drain().await;
-    let link = h
-        .email
-        .sent()
-        .into_iter()
-        .rev()
-        .find(|e| e.subject == "Recover access with a new passkey")
-        .expect("link queued");
-    let token = token_from_email(&link.body_text, RECOVERY_URL);
-    let started = h
-        .recovery
-        .redeem_recovery_link(&token, request_context())
-        .await
-        .expect("redeem");
-    let mut wa = authenticator();
-    let attestation = wa.do_registration(started.options);
-    let outcome = h
-        .recovery
-        .finish_recovery(
-            &started.challenge_id,
-            &attestation,
-            Some("recovery device".into()),
-            RequestTransport::Cookie,
-            request_context(),
-        )
-        .await
-        .expect("finish");
-    assert_eq!(outcome.user.id, user.id);
-    assert!(outcome.session.session.is_in_recovery_cool_down());
-
-    h.clock
-        .advance(SignedDuration::from_hours(24) + SignedDuration::from_secs(1));
-
-    let (auth_id, options) = h
-        .passkey
-        .start_authentication(request_context())
-        .await
-        .expect("start auth");
-    let assertion = wa.do_authentication(options, &outcome.passkey.credential_id);
-    let issued = h
-        .passkey
-        .finish_authentication(
-            &auth_id,
-            &assertion,
-            RequestTransport::Cookie,
-            request_context(),
-        )
-        .await
-        .expect("finish auth")
-        .session;
-
-    assert_eq!(issued.session.recovery_cool_down_until, None);
-}
-
-#[tokio::test]
-async fn passkey_registered_during_cool_down_inherits_its_deadline() {
-    let h = Harness::fresh();
-    let _ = provision_user(&h, "alice@example.com").await;
-    let outcome = drive_recovery_finish(&h, "alice@example.com").await;
-    h.clock.advance(SignedDuration::from_mins(10));
-    let resolved = h
-        .session_manager
-        .resolve(&outcome.session.token, &RequestTransport::Cookie)
-        .await
-        .expect("resolve")
-        .expect("the recovery session is live");
-
-    let mut wa = authenticator();
-    let (challenge_id, ccr) = h
-        .session_manager
-        .start_passkey_registration(&resolved, None, request_context())
-        .await
-        .expect("start_registration");
-    let response = wa.do_registration(ccr);
-    let passkey = h
-        .session_manager
-        .finish_passkey_registration(&resolved, &challenge_id, &response, None, request_context())
-        .await
-        .expect("finish_registration");
-
-    assert!(outcome.session.session.recovery_cool_down_until.is_some());
-    assert_eq!(
-        passkey.recovery_cool_down_until,
-        outcome.session.session.recovery_cool_down_until,
-    );
-
-    let (auth_id, options) = h
-        .passkey
-        .start_authentication(request_context())
-        .await
-        .expect("start auth");
-    let assertion = wa.do_authentication(options, &passkey.credential_id);
-    let issued = h
-        .passkey
-        .finish_authentication(
-            &auth_id,
-            &assertion,
-            RequestTransport::Cookie,
-            request_context(),
-        )
-        .await
-        .expect("finish auth")
-        .session;
-    assert_eq!(
-        issued.session.recovery_cool_down_until,
-        outcome.session.session.recovery_cool_down_until,
-    );
-}
-
-#[tokio::test]
-async fn passkey_registered_after_cool_down_carries_no_cool_down() {
-    let h = Harness::builder()
-        .session_config(SessionConfig::default())
-        .build();
-    let _ = provision_user(&h, "alice@example.com").await;
-    let outcome = drive_recovery_finish(&h, "alice@example.com").await;
-    h.clock
-        .advance(SignedDuration::from_hours(24) + SignedDuration::from_secs(1));
-    let resolved = h
-        .session_manager
-        .resolve(&outcome.session.token, &RequestTransport::Cookie)
-        .await
-        .expect("resolve")
-        .expect("the recovery session outlives its cool-down");
-    assert!(resolved.recovery_cool_down_until.is_some());
-    assert!(!resolved.is_in_recovery_cool_down());
-
-    let mut wa = authenticator();
-    let (challenge_id, ccr) = h
-        .session_manager
-        .start_passkey_registration(&resolved, None, request_context())
-        .await
-        .expect("start_registration");
-    let response = wa.do_registration(ccr);
-    let passkey = h
-        .session_manager
-        .finish_passkey_registration(&resolved, &challenge_id, &response, None, request_context())
-        .await
-        .expect("finish_registration");
-
-    assert_eq!(passkey.recovery_cool_down_until, None);
-}
-
-async fn drive_recovery_finish(
-    h: &Harness,
-    email: &str,
-) -> doorman_core::passkey::RegistrationOutcome {
-    h.recovery
-        .request_recovery(email, request_context())
-        .await
-        .expect("request");
-    h.drain().await;
-    let link = h
-        .email
-        .sent()
-        .into_iter()
-        .rev()
-        .find(|e| e.subject == "Recover access with a new passkey")
-        .expect("link queued");
-    let token = token_from_email(&link.body_text, RECOVERY_URL);
-    let started = h
-        .recovery
-        .redeem_recovery_link(&token, request_context())
-        .await
-        .expect("redeem");
-    let mut wa = authenticator();
-    let attestation = wa.do_registration(started.options);
-    h.recovery
-        .finish_recovery(
-            &started.challenge_id,
-            &attestation,
-            Some("recovery device".into()),
-            RequestTransport::Cookie,
-            request_context(),
-        )
-        .await
-        .expect("finish")
-}
-
-#[tokio::test]
-async fn recovery_config_with_subhour_cool_down_honors_configured_cool_down() {
-    let h = Harness::builder()
-        .recovery_config(RecoveryConfig {
-            cool_down: CoolDownLength::danger_below_floor(lifetime(Duration::from_secs(60))),
-            ..RecoveryConfig::default()
-        })
-        .build();
-    let _ = provision_user(&h, "alice@example.com").await;
-
-    let now_at_finish = h.clock.now();
-    let outcome = drive_recovery_finish(&h, "alice@example.com").await;
-
-    let expected = now_at_finish + SignedDuration::from_secs(60);
-    assert_eq!(
-        outcome.session.session.recovery_cool_down_until,
-        Some(expected),
-        "the configured sub-floor cool-down is honored, not clamped to the floor",
-    );
-    assert_eq!(outcome.passkey.recovery_cool_down_until, Some(expected));
-    assert!(
-        outcome.session.session.is_in_recovery_cool_down(),
-        "the cool-down is active immediately after finish",
-    );
-    h.clock.advance(SignedDuration::from_secs(61));
-    let resolved = h
-        .session_manager
-        .resolve(&outcome.session.token, &RequestTransport::Cookie)
-        .await
-        .expect("resolve")
-        .expect("the recovery session outlives its cool-down");
-    assert!(!resolved.is_in_recovery_cool_down());
+    assert_eq!(issued.session.user_id, user.id);
 }
 
 #[tokio::test]

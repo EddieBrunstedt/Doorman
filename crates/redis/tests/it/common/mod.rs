@@ -122,7 +122,6 @@ pub fn session(user_id: UserId, token: &str, expires_at: Timestamp) -> Session {
         expires_at,
         ip: "192.0.2.1".parse().expect("client IP"),
         user_agent: None,
-        recovery_cool_down_until: None,
     }
 }
 
@@ -135,7 +134,6 @@ pub fn registration(user_id: UserId, expires_at: Timestamp) -> StoredPasskeyRegi
         owner_email: None,
         created_at: Timestamp::now(),
         expires_at,
-        recovery_cool_down_until: None,
     }
 }
 

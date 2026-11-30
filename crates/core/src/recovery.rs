@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::audit::{AuditDispatch, AuditEventKind, RecoveryFailureReason};
@@ -19,39 +17,9 @@ use crate::session::{RequestTransport, SessionContext};
 use crate::storage::{EmailLinkPurpose, PasskeySummary};
 use crate::user_records::{OwnerRefusal, UserRecords};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("a recovery cool-down ({0:?}) must last at least {min:?}", min = CoolDownLength::MIN)]
-pub struct CoolDownTooShort(pub Duration);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CoolDownLength(Lifetime);
-
-impl CoolDownLength {
-    pub const DEFAULT: Self = Self(Lifetime::from_secs(60 * 60 * 24));
-    pub const MIN: Duration = Duration::from_secs(60 * 60);
-
-    pub fn new(length: Lifetime) -> std::result::Result<Self, CoolDownTooShort> {
-        if length.get() < Self::MIN {
-            return Err(CoolDownTooShort(length.get()));
-        }
-        Ok(Self(length))
-    }
-
-    // A cool-down this short barely slows down whoever took over a user through recovery, so a host
-    // has to name the danger to get one.
-    pub const fn danger_below_floor(length: Lifetime) -> Self {
-        Self(length)
-    }
-
-    pub fn get(self) -> Lifetime {
-        self.0
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct RecoveryConfig {
     pub token_lifetime: Lifetime,
-    pub cool_down: CoolDownLength,
 }
 
 impl RecoveryConfig {
@@ -62,7 +30,6 @@ impl Default for RecoveryConfig {
     fn default() -> Self {
         Self {
             token_lifetime: Self::DEFAULT_TOKEN_LIFETIME,
-            cool_down: CoolDownLength::DEFAULT,
         }
     }
 }

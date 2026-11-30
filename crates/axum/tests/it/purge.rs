@@ -40,7 +40,6 @@ async fn session_expiring_at(storage: &Storage, tag: u8, expires_at: Timestamp) 
             expires_at,
             ip: "192.0.2.1".parse().expect("client IP"),
             user_agent: None,
-            recovery_cool_down_until: None,
         })
         .await
         .expect("session");

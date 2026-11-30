@@ -140,7 +140,6 @@ async fn reads_see_every_finished_write_when_the_host_prefers_secondaries() {
             transports: Vec::new(),
             backup_eligible: false,
             backup_state: false,
-            recovery_cool_down_until: None,
         })
         .await
         .expect("add passkey");
@@ -155,7 +154,6 @@ async fn reads_see_every_finished_write_when_the_host_prefers_secondaries() {
         expires_at: now + SignedDuration::from_hours(1),
         ip: "192.0.2.1".parse().expect("client IP"),
         user_agent: None,
-        recovery_cool_down_until: None,
     };
     sessions
         .create_session(session.clone())

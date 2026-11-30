@@ -2,7 +2,6 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use doorman_core::audit::{Actor, AuditEventKind};
-use doorman_core::clock::Clock;
 use doorman_core::destructive::{CurrentSession, DestructiveAction};
 use doorman_core::error::Error;
 use doorman_core::reauth::{ReauthAction, ReauthPolicy, ReauthProof};
@@ -18,9 +17,8 @@ use jiff::SignedDuration;
 use webauthn_rs::prelude::CreationChallengeResponse;
 
 use crate::common::{
-    Harness, LoggedInUser, RECOVERY_URL, ResidentAuthenticator, authenticator, kinds, log_in,
-    logged_in_user, logged_in_user_from, register_passkey, session_count, session_in_cool_down_for,
-    token_from_email,
+    Harness, LoggedInUser, ResidentAuthenticator, authenticator, kinds, log_in, logged_in_user,
+    logged_in_user_from, register_passkey,
 };
 
 fn harness_with_lifetime(absolute_lifetime: Duration) -> Harness {
@@ -38,30 +36,6 @@ async fn session_exists(h: &Harness, id: SessionId) -> bool {
         .await
         .expect("find session")
         .is_some()
-}
-
-async fn in_cool_down(h: &Harness, user: &User) -> ResolvedSession {
-    session_in_cool_down_for(h, user, h.clock.now() + SignedDuration::from_mins(10)).await
-}
-
-#[derive(Debug, Clone, Copy)]
-enum BulkRevocation {
-    RevokeOthers,
-    LogOutEverywhere,
-}
-
-impl BulkRevocation {
-    const ALL: [Self; 2] = [Self::RevokeOthers, Self::LogOutEverywhere];
-
-    async fn run(self, h: &Harness, session: &ResolvedSession) -> Result<CurrentSession, Error> {
-        let action = match self {
-            Self::RevokeOthers => DestructiveAction::RevokeOtherSessions,
-            Self::LogOutEverywhere => DestructiveAction::LogOutEverywhere,
-        };
-        h.session_manager
-            .perform(session, action, None, request_context())
-            .await
-    }
 }
 
 #[tokio::test]
@@ -324,81 +298,6 @@ async fn session_cap_evicts_oldest_active_session_for_that_user() {
     );
 
     assert!(session_exists(&h, bob.session.session.id).await);
-}
-
-#[tokio::test]
-async fn session_cap_in_recovery_cool_down_evicts_only_sessions_in_it() {
-    let h = Harness::builder()
-        .session_config(SessionConfig {
-            expiry: SessionExpiry::absolute(lifetime(Duration::from_secs(60 * 60))),
-            max_sessions_per_user: NonZeroU32::new(2),
-            ..SessionConfig::default()
-        })
-        .build();
-    let mut alice = logged_in_user(&h, "alice@example.com").await;
-    h.clock.advance(SignedDuration::from_secs(1));
-    let second = alice.log_in_again(&h).await;
-    h.clock.advance(SignedDuration::from_secs(1));
-
-    h.recovery
-        .request_recovery("alice@example.com", request_context())
-        .await
-        .expect("request recovery");
-    h.drain().await;
-    let link = h
-        .email
-        .sent()
-        .into_iter()
-        .rev()
-        .find(|e| e.subject == "Recover access with a new passkey")
-        .expect("link queued");
-    let started = h
-        .recovery
-        .redeem_recovery_link(
-            &token_from_email(&link.body_text, RECOVERY_URL),
-            request_context(),
-        )
-        .await
-        .expect("redeem");
-    let mut recovered = authenticator();
-    let attestation = recovered.do_registration(started.options);
-    let recovery = h
-        .recovery
-        .finish_recovery(
-            &started.challenge_id,
-            &attestation,
-            None,
-            RequestTransport::Cookie,
-            request_context(),
-        )
-        .await
-        .expect("finish recovery");
-    h.clock.advance(SignedDuration::from_secs(1));
-    let login = log_in(
-        &h,
-        &mut recovered,
-        &recovery.passkey.credential_id,
-        request_context(),
-    )
-    .await;
-    assert!(login.session.is_in_recovery_cool_down());
-
-    for (session, kept, case) in [
-        (alice.session.session.id, true, "oldest outside cool-down"),
-        (second.session.id, true, "newer outside cool-down"),
-        (recovery.session.session.id, false, "recovery's own"),
-        (login.session.id, true, "newest in cool-down"),
-    ] {
-        assert_eq!(session_exists(&h, session).await, kept, "{case}");
-    }
-
-    h.clock.advance(SignedDuration::from_secs(1));
-    alice.log_in_again(&h).await;
-    assert_eq!(
-        session_count(&h, alice.user.id).await,
-        2,
-        "a session outside cool-down evicts down to the cap",
-    );
 }
 
 #[tokio::test]
@@ -760,39 +659,6 @@ async fn log_out_everywhere_ends_every_session_of_the_user_only() {
     assert_eq!(sent[0].subject, "Security notice: other sessions revoked");
 }
 
-#[tokio::test]
-async fn bulk_revocations_are_refused_during_recovery_cool_down() {
-    for action in BulkRevocation::ALL {
-        let h = Harness::fresh();
-        let mut alice = logged_in_user(&h, "alice@example.com").await;
-        let other = alice.log_in_again(&h).await;
-        let current = in_cool_down(&h, &alice.user).await;
-        let mail_before = h.email.sent().len();
-
-        let err = action.run(&h, &current).await.err();
-        assert!(
-            matches!(err, Some(Error::RecoveryCoolDownActive)),
-            "{action:?}: got {err:?}"
-        );
-        assert!(
-            session_exists(&h, current.id).await,
-            "{action:?}: nothing is revoked"
-        );
-        assert!(
-            session_exists(&h, other.session.id).await,
-            "{action:?}: nothing is revoked"
-        );
-        assert_eq!(h.email.sent().len(), mail_before, "{action:?}: no notice");
-
-        h.clock.advance(SignedDuration::from_mins(11));
-        action
-            .run(&h, &current)
-            .await
-            .unwrap_or_else(|err| panic!("{action:?} allowed once the cool-down lapses: {err:?}"));
-        assert!(!session_exists(&h, other.session.id).await, "{action:?}");
-    }
-}
-
 type ActionFor = fn(&LoggedInUser, &IssuedSession, &[u8]) -> DestructiveAction;
 
 #[tokio::test]
@@ -922,23 +788,4 @@ async fn revoke_hides_another_users_session() {
         .expect_err("alice cannot revoke bob's session");
     assert!(matches!(err, Error::SessionNotFound), "got: {err:?}");
     assert!(session_exists(&h, bob.session.session.id).await);
-}
-
-#[tokio::test]
-async fn a_session_is_in_recovery_cool_down_only_before_its_deadline() {
-    let h = Harness::fresh();
-    let alice = logged_in_user(&h, "alice@example.com").await;
-    let now = h.clock.now();
-    for (until, in_cool_down) in [
-        (now + SignedDuration::from_mins(10), true),
-        (now, false),
-        (now - SignedDuration::from_secs(1), false),
-    ] {
-        let session = session_in_cool_down_for(&h, &alice.user, until).await;
-        assert_eq!(
-            session.is_in_recovery_cool_down(),
-            in_cool_down,
-            "cool-down until {until}",
-        );
-    }
 }

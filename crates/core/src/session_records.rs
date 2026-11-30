@@ -7,7 +7,6 @@ use crate::audit::{Actor, AuditDispatch, AuditEventKind};
 use crate::clock::Clock;
 use crate::dpop::{DpopProof, DpopProofs, ProvenDpopKey};
 use crate::error::{Error, Result};
-use crate::recovery_cool_down::RecoveryCoolDown;
 use crate::session::{
     IssuedSession, RequestTransport, ResolvedSession, SessionConfig, SessionContext, hash_token,
 };
@@ -114,7 +113,7 @@ impl SessionRecords {
             return Ok(None);
         }
         let session = self.slide(session, now).await;
-        Ok(Some(ResolvedSession::new(session, now)))
+        Ok(Some(ResolvedSession::new(session)))
     }
 
     pub(crate) fn allows_dpop(&self) -> bool {
@@ -153,13 +152,11 @@ impl SessionRecords {
         let user_id = passkey.user_id;
         let id = SessionId::new();
         let now = self.clock.now();
-        let cool_down = RecoveryCoolDown::of_passkey(passkey, now);
         if let Some(max) = self.config.max_sessions_per_user {
             // The session that pushes another out is the one that revokes it, though it isn't
             // written yet.
             let actor = Actor::session(id, context);
-            self.enforce_session_cap(user_id, max.get(), cool_down, actor, now)
-                .await?;
+            self.enforce_session_cap(user_id, max.get(), actor).await?;
         }
 
         let (token, token_hash) = generate_token()?;
@@ -175,12 +172,11 @@ impl SessionRecords {
             expires_at: self.config.expiry.deadline(now, now),
             ip: context.ip(),
             user_agent: context.user_agent().map(str::to_owned),
-            recovery_cool_down_until: cool_down.until(),
         };
 
         self.sessions.create_session(session.clone()).await?;
         Ok(IssuedSession {
-            session: ResolvedSession::new(session, now),
+            session: ResolvedSession::new(session),
             token,
             absolute_lifetime: self.config.expiry.lifetime().get(),
         })
@@ -196,25 +192,15 @@ impl SessionRecords {
         }
     }
 
-    async fn enforce_session_cap(
-        &self,
-        user_id: UserId,
-        max: u32,
-        cool_down: RecoveryCoolDown,
-        actor: Actor,
-        now: Timestamp,
-    ) -> Result<()> {
-        let active = self.list_summaries_for_user(user_id).await?;
+    async fn enforce_session_cap(&self, user_id: UserId, max: u32, actor: Actor) -> Result<()> {
+        let mut active = self.list_summaries_for_user(user_id).await?;
         let max = max as usize;
         if active.len() < max {
             return Ok(());
         }
         let evict = active.len() + 1 - max;
-        // Short of evictable sessions, the user goes over the cap rather than lose one outside
-        // cool-down; the next session outside it evicts down to the cap again.
-        let mut evictable = cool_down.evictable_by(active, now);
-        evictable.sort_by_key(|s| s.created_at);
-        for session in evictable.into_iter().take(evict) {
+        active.sort_by_key(|s| s.created_at);
+        for session in active.into_iter().take(evict) {
             self.revoke_session(&session, actor.clone()).await?;
         }
         Ok(())
@@ -235,7 +221,7 @@ impl SessionRecords {
         let now = self.clock.now();
         let stored = live(stored, now).ok_or(Error::SessionNotFound)?;
         Ok(LiveSession {
-            session: ResolvedSession::new(stored, now),
+            session: ResolvedSession::new(stored),
             context,
         })
     }

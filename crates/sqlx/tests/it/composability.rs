@@ -23,8 +23,8 @@ impl SessionStore for AuditedSessions {
     async fn create_session(&self, session: Session) -> StorageResult<()> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
         sqlx::query(
-            "INSERT INTO sessions (id, user_id, credential_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent, recovery_cool_down_until)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO sessions (id, user_id, credential_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(session.id.0.as_bytes().to_vec())
         .bind(session.user_id.0.as_bytes().to_vec())
@@ -37,7 +37,6 @@ impl SessionStore for AuditedSessions {
         .bind(session.expires_at.to_string())
         .bind(session.ip.to_string())
         .bind(&session.user_agent)
-        .bind(session.recovery_cool_down_until.map(|t| t.to_string()))
         .execute(&mut *tx)
         .await
         .map_err(storage)?;
@@ -135,7 +134,6 @@ async fn override_create_session_reuses_bundled_reads() {
         expires_at: now + SignedDuration::from_hours(1),
         ip: "192.0.2.1".parse().expect("client IP"),
         user_agent: None,
-        recovery_cool_down_until: None,
     };
 
     composite

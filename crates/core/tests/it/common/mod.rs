@@ -22,7 +22,7 @@ use doorman_core::operator::OperatorManager;
 use doorman_core::passkey::{PasskeyConfig, PasskeyManager};
 use doorman_core::rate_limit::RateLimiting;
 use doorman_core::reauth::ReauthPolicy;
-use doorman_core::recovery::{RecoveryConfig, RecoveryManager};
+use doorman_core::recovery::RecoveryManager;
 use doorman_core::security_notice::NoticePolicy;
 use doorman_core::session::hash_token;
 use doorman_core::session::{
@@ -560,7 +560,6 @@ impl EmailSender for NeverDelivers {
 
 pub struct HarnessBuilder {
     signup: SignupConfig,
-    recovery: RecoveryConfig,
     session_config: SessionConfig,
     passkey: PasskeyConfig,
     rate_limiting: RateLimiting,
@@ -574,7 +573,6 @@ impl HarnessBuilder {
     pub fn new() -> Self {
         Self {
             signup: SignupConfig::default(),
-            recovery: RecoveryConfig::default(),
             session_config: SessionConfig {
                 expiry: SessionExpiry::absolute(lifetime(Duration::from_secs(60 * 60))),
                 ..SessionConfig::default()
@@ -610,11 +608,6 @@ impl HarnessBuilder {
 
     pub fn signup_config(mut self, config: SignupConfig) -> Self {
         self.signup = config;
-        self
-    }
-
-    pub fn recovery_config(mut self, config: RecoveryConfig) -> Self {
-        self.recovery = config;
         self
     }
 
@@ -702,7 +695,6 @@ impl HarnessBuilder {
         .metrics(metrics.clone() as Arc<dyn MetricSink>)
         .session(self.session_config.clone())
         .signup(self.signup)
-        .recovery(self.recovery)
         .notice_policy(self.notice_policy)
         .build();
 
@@ -806,22 +798,10 @@ pub async fn make_user(h: &Harness, email: &str) -> User {
 }
 
 pub async fn session_for(h: &Harness, user: &User) -> ResolvedSession {
-    stored_session(h, user.id, None).await
+    stored_session(h, user.id).await
 }
 
-pub async fn session_in_cool_down_for(
-    h: &Harness,
-    user: &User,
-    cool_down_until: Timestamp,
-) -> ResolvedSession {
-    stored_session(h, user.id, Some(cool_down_until)).await
-}
-
-async fn stored_session(
-    h: &Harness,
-    user_id: UserId,
-    cool_down: Option<Timestamp>,
-) -> ResolvedSession {
+async fn stored_session(h: &Harness, user_id: UserId) -> ResolvedSession {
     let now = h.clock.now();
     let id = SessionId::new();
     let token = format!("test-session-token-{id}");
@@ -834,11 +814,9 @@ async fn stored_session(
             transport: SessionTransport::Cookie,
             created_at: now,
             last_used_at: now,
-            // Outlives any recovery cool-down a test sets, as a real session outlives the default one.
             expires_at: now + SignedDuration::from_hours(30 * 24),
             ip: CLIENT_IP.parse().expect("ip"),
             user_agent: None,
-            recovery_cool_down_until: cool_down,
         })
         .await
         .expect("store session");
@@ -855,7 +833,7 @@ pub async fn register_passkey(
     wa: &mut ResidentAuthenticator,
     name: Option<&str>,
 ) -> StoredPasskey {
-    let session = stored_session(h, user, None).await;
+    let session = stored_session(h, user).await;
     // A fixture gives the user a passkey whatever reauthentication policy the test runs under.
     let sessions = h.another_process().sessions;
     let (challenge_id, ccr) = sessions

@@ -116,7 +116,6 @@ async fn override_create_session_reuses_bundled_reads() {
         expires_at: now + SignedDuration::from_hours(1),
         ip: "192.0.2.1".parse().expect("client IP"),
         user_agent: None,
-        recovery_cool_down_until: None,
     };
 
     composite

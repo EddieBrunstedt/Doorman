@@ -31,7 +31,7 @@ pub use crate::rate_limit::{
     RateLimits,
 };
 pub use crate::reauth::{ReauthAction, ReauthPolicy, ReauthProof};
-pub use crate::recovery::{CoolDownLength, CoolDownTooShort, RecoveryConfig, RecoveryManager};
+pub use crate::recovery::{RecoveryConfig, RecoveryManager};
 pub use crate::relying_party::{RelyingParty, RelyingPartyBuilder, RelyingPartyError};
 pub use crate::security_notice::{NoticePolicy, OperatorNotice};
 pub use crate::session::{

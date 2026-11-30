@@ -4,13 +4,12 @@ use jiff::SignedDuration;
 
 use crate::fixtures::{assert_refused, days, passkey, present};
 
-pub(crate) async fn passkeys_cool_down_round_trip(stores: &RecordStores) {
+pub(crate) async fn passkeys_round_trip(stores: &RecordStores) {
     let now = present();
     let user_id = UserId::new();
 
     let credential_id = b"conformance-passkey-id".to_vec();
     let passkey_blob = b"opaque-serialised-passkey-blob".to_vec();
-    let cool_down_until = now + SignedDuration::from_hours(24);
     let aaguid = uuid::Uuid::from_u128(0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10);
     let passkey = StoredPasskey {
         credential_id: credential_id.clone(),
@@ -23,7 +22,6 @@ pub(crate) async fn passkeys_cool_down_round_trip(stores: &RecordStores) {
         transports: vec!["usb".into(), "nfc".into()],
         backup_eligible: false,
         backup_state: false,
-        recovery_cool_down_until: Some(cool_down_until),
     };
 
     let passkeys = &stores.passkeys;
@@ -44,7 +42,6 @@ pub(crate) async fn passkeys_cool_down_round_trip(stores: &RecordStores) {
     assert_eq!(by_id.transports, vec!["usb".to_string(), "nfc".to_string()]);
     assert!(!by_id.backup_eligible);
     assert!(!by_id.backup_state);
-    assert_eq!(by_id.recovery_cool_down_until, Some(cool_down_until));
 
     let updated_blob = b"opaque-serialised-passkey-blob-v2".to_vec();
     let used_at = now + SignedDuration::from_mins(5);
@@ -90,11 +87,6 @@ pub(crate) async fn passkeys_cool_down_round_trip(stores: &RecordStores) {
     );
     assert!(listed[0].backup_eligible, "backup flags refreshed on use");
     assert!(listed[0].backup_state);
-    assert_eq!(
-        listed[0].recovery_cool_down_until,
-        Some(cool_down_until),
-        "cool-down preserved on update",
-    );
 
     let other_user_id = UserId::new();
     let hijack = StoredPasskey {
@@ -108,7 +100,6 @@ pub(crate) async fn passkeys_cool_down_round_trip(stores: &RecordStores) {
         transports: vec![],
         backup_eligible: false,
         backup_state: false,
-        recovery_cool_down_until: None,
     };
     assert_refused(
         passkeys.add_passkey(hijack).await,
@@ -249,7 +240,6 @@ pub(crate) async fn passkeys_bulk_delete_for_user(stores: &RecordStores) {
             transports: vec!["usb".into()],
             backup_eligible: false,
             backup_state: false,
-            recovery_cool_down_until: None,
         };
         async move {
             passkeys.add_passkey(passkey).await.expect("add passkey");

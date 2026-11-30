@@ -17,7 +17,6 @@ pub(crate) async fn passkey_registration_round_trip(stores: &ExpiringStores) {
     let user_id = UserId::new();
 
     let state_blob = b"opaque-serialised-registration-state".to_vec();
-    let cool_down_until = now + SignedDuration::from_hours(24);
     for purpose in [
         RegistrationPurpose::Signup,
         RegistrationPurpose::Recovery,
@@ -36,7 +35,6 @@ pub(crate) async fn passkey_registration_round_trip(stores: &ExpiringStores) {
                 owner_email: owner_email.clone(),
                 created_at: now,
                 expires_at: now + SignedDuration::from_mins(5),
-                recovery_cool_down_until: Some(cool_down_until),
             })
             .await
             .expect("put registration");
@@ -52,7 +50,6 @@ pub(crate) async fn passkey_registration_round_trip(stores: &ExpiringStores) {
         assert_eq!(taken.user_id, user_id);
         assert_eq!(taken.created_at, now);
         assert_eq!(taken.expires_at, now + SignedDuration::from_mins(5));
-        assert_eq!(taken.recovery_cool_down_until, Some(cool_down_until));
         assert_eq!(
             taken.owner_email, owner_email,
             "owner's address round-trips"
@@ -91,7 +88,6 @@ pub(crate) async fn passkey_registration_delete_for_user(stores: &ExpiringStores
                     owner_email: None,
                     created_at: now,
                     expires_at: now + SignedDuration::from_mins(5),
-                    recovery_cool_down_until: None,
                 })
                 .await
                 .expect("put registration");
@@ -184,7 +180,6 @@ pub(crate) async fn passkey_registration_delete_races_creation(stores: &Expiring
         owner_email: None,
         created_at: now,
         expires_at: days(1),
-        recovery_cool_down_until: None,
     };
     let put = |registration: StoredPasskeyRegistration| {
         let challenges = stores.passkey_challenges.clone();
@@ -301,7 +296,6 @@ pub(crate) async fn passkey_challenge_purge_expired(stores: &ExpiringStores) {
             owner_email: None,
             created_at: days(-2),
             expires_at: days(-1),
-            recovery_cool_down_until: None,
         })
         .await
         .expect("put expired registration");
@@ -326,7 +320,6 @@ pub(crate) async fn passkey_challenge_purge_expired(stores: &ExpiringStores) {
             owner_email: None,
             created_at: now,
             expires_at: days(365),
-            recovery_cool_down_until: None,
         })
         .await
         .expect("put live registration");

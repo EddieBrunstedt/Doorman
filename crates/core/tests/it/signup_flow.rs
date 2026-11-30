@@ -1005,7 +1005,6 @@ async fn finish_signup_discards_fresh_user_when_passkey_write_fails() {
             transports: Vec::new(),
             backup_eligible: false,
             backup_state: false,
-            recovery_cool_down_until: None,
         })
         .await
         .expect("seed colliding passkey");

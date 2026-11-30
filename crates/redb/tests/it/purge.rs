@@ -38,7 +38,6 @@ async fn seed(stores: &ExpiringStores, tag: &str, expires_at: Timestamp) -> Sess
         expires_at,
         ip: "192.0.2.1".parse().expect("client IP"),
         user_agent: None,
-        recovery_cool_down_until: None,
     };
     stores
         .sessions
@@ -68,7 +67,6 @@ async fn seed(stores: &ExpiringStores, tag: &str, expires_at: Timestamp) -> Sess
             owner_email: None,
             created_at,
             expires_at,
-            recovery_cool_down_until: None,
         })
         .await
         .expect("passkey registration");

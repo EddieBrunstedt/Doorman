@@ -137,7 +137,6 @@ pub struct Session {
     pub expires_at: Timestamp,
     pub ip: ClientIp,
     pub user_agent: Option<String>,
-    pub recovery_cool_down_until: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,7 +150,6 @@ pub struct SessionSummary {
     pub expires_at: Timestamp,
     pub ip: ClientIp,
     pub user_agent: Option<String>,
-    pub recovery_cool_down_until: Option<Timestamp>,
 }
 
 #[async_trait]
@@ -220,7 +218,6 @@ pub struct StoredPasskey {
     pub transports: Vec<String>,
     pub backup_eligible: bool,
     pub backup_state: bool,
-    pub recovery_cool_down_until: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,7 +231,6 @@ pub struct PasskeySummary {
     pub transports: Vec<String>,
     pub backup_eligible: bool,
     pub backup_state: bool,
-    pub recovery_cool_down_until: Option<Timestamp>,
 }
 
 impl From<StoredPasskey> for PasskeySummary {
@@ -249,7 +245,6 @@ impl From<StoredPasskey> for PasskeySummary {
             transports: value.transports,
             backup_eligible: value.backup_eligible,
             backup_state: value.backup_state,
-            recovery_cool_down_until: value.recovery_cool_down_until,
         }
     }
 }
@@ -266,7 +261,6 @@ impl From<&StoredPasskey> for PasskeySummary {
             transports: value.transports.clone(),
             backup_eligible: value.backup_eligible,
             backup_state: value.backup_state,
-            recovery_cool_down_until: value.recovery_cool_down_until,
         }
     }
 }
@@ -287,7 +281,6 @@ pub struct StoredPasskeyRegistration {
     pub owner_email: Option<String>,
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
-    pub recovery_cool_down_until: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -18,7 +18,6 @@ use crate::error::Result;
 use crate::lifetime::Lifetime;
 use crate::passkey::PasskeyManager;
 use crate::reauth::{Gated, ReauthGate, ReauthProof};
-use crate::recovery_cool_down::RecoveryCoolDown;
 use crate::session_records::SessionRecords;
 use crate::storage::{PasskeySummary, Session, SessionSummary, TokenHash, User};
 pub use crate::token::hash_token;
@@ -208,30 +207,21 @@ fn bound_user_agent(raw: &str) -> Option<String> {
     (!user_agent.is_empty()).then_some(user_agent)
 }
 
-// Only core builds one, so a method that takes it acts on a session core resolved or issued, with
-// its real recovery cool-down, never on a row the caller made up. Its cool-down holds as of that
-// moment, so a request needs no clock of its own.
+// Only core builds one, so a method that takes it acts on a session core resolved or issued,
+// never on a row the caller made up.
 #[derive(Debug, Clone)]
 pub struct ResolvedSession {
     summary: SessionSummary,
     token_hash: TokenHash,
-    in_recovery_cool_down: bool,
 }
 
 impl ResolvedSession {
-    pub(crate) fn new(session: Session, now: Timestamp) -> Self {
+    pub(crate) fn new(session: Session) -> Self {
         let token_hash = session.token_hash;
-        let summary = SessionSummary::from(session);
         Self {
-            in_recovery_cool_down: RecoveryCoolDown::of_session(&summary, now)
-                != RecoveryCoolDown::NONE,
-            summary,
+            summary: SessionSummary::from(session),
             token_hash,
         }
-    }
-
-    pub fn is_in_recovery_cool_down(&self) -> bool {
-        self.in_recovery_cool_down
     }
 
     pub(crate) fn token_hash(&self) -> &TokenHash {
@@ -388,7 +378,6 @@ impl From<Session> for SessionSummary {
             expires_at: value.expires_at,
             ip: value.ip,
             user_agent: value.user_agent,
-            recovery_cool_down_until: value.recovery_cool_down_until,
         }
     }
 }
@@ -405,7 +394,6 @@ impl From<&Session> for SessionSummary {
             expires_at: value.expires_at,
             ip: value.ip,
             user_agent: value.user_agent.clone(),
-            recovery_cool_down_until: value.recovery_cool_down_until,
         }
     }
 }
@@ -433,7 +421,6 @@ mod tests {
         let created_at = Timestamp::from_second(1_000).expect("ts");
         let last_used_at = Timestamp::from_second(1_200).expect("ts");
         let expires_at = Timestamp::from_second(2_000).expect("ts");
-        let cool_down = Timestamp::from_second(1_500).expect("ts");
         let session = Session {
             id: SessionId::new(),
             user_id: UserId::new(),
@@ -447,7 +434,6 @@ mod tests {
             expires_at,
             ip: "203.0.113.7".parse().expect("ip"),
             user_agent: Some("doorman-test/1.0".to_string()),
-            recovery_cool_down_until: Some(cool_down),
         };
 
         let summary = SessionSummary::from(&session);
@@ -460,7 +446,6 @@ mod tests {
         assert_eq!(summary.expires_at, expires_at);
         assert_eq!(summary.ip, session.ip);
         assert_eq!(summary.user_agent, session.user_agent);
-        assert_eq!(summary.recovery_cool_down_until, Some(cool_down));
 
         assert_eq!(SessionSummary::from(session.clone()), summary);
     }
@@ -479,10 +464,9 @@ mod tests {
             expires_at: now,
             ip: "192.0.2.1".parse().expect("ip"),
             user_agent: None,
-            recovery_cool_down_until: None,
         };
         let issued = IssuedSession {
-            session: ResolvedSession::new(session, now),
+            session: ResolvedSession::new(session),
             token: "super-secret-session-token".to_string(),
             absolute_lifetime: SessionExpiry::DEFAULT_LIFETIME.get(),
         };

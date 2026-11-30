@@ -112,7 +112,6 @@ fn classify(err: &Error) -> (StatusCode, &'static str) {
         Error::Webauthn(_) => (StatusCode::BAD_REQUEST, "webauthn_error"),
         Error::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
         Error::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
-        Error::RecoveryCoolDownActive => (StatusCode::CONFLICT, "recovery_cool_down_active"),
         Error::ReauthRequired => (StatusCode::UNAUTHORIZED, "reauth_required"),
         Error::ActingSessionNotRevocable => {
             (StatusCode::BAD_REQUEST, "acting_session_not_revocable")
@@ -232,11 +231,6 @@ mod tests {
                 },
                 S::TOO_MANY_REQUESTS,
                 "rate_limited",
-            ),
-            (
-                Error::RecoveryCoolDownActive,
-                S::CONFLICT,
-                "recovery_cool_down_active",
             ),
             (Error::ReauthRequired, S::UNAUTHORIZED, "reauth_required"),
             (

@@ -9,7 +9,6 @@ use crate::challenge::PasskeyChallenges;
 use crate::context::CoreDeps;
 use crate::error::{Error, Result};
 use crate::passkey::PasskeyConfig;
-use crate::recovery_cool_down::RecoveryCoolDown;
 use crate::session::{ResolvedSession, SessionContext};
 use crate::session_records::{LiveSession, SessionRecords};
 
@@ -129,12 +128,7 @@ impl ReauthGate {
     ) -> Result<Cleared> {
         let session = self.records.reread(session, context).await?;
         let needs_proof = match gated {
-            Gated::DestructiveAction(action) => {
-                RecoveryCoolDown::refuse_destructive_action(&session)?;
-                self.policy.requires(action)
-            }
-            // A passkey added in cool-down leaves it when this session does, so cool-down alone
-            // doesn't contain it.
+            Gated::DestructiveAction(action) => self.policy.requires(action),
             Gated::AddPasskey => self.policy.requires_for_adding_passkey(),
         };
         if needs_proof {

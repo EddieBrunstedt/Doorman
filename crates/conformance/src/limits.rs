@@ -92,7 +92,6 @@ pub(crate) async fn expiring_hold_values_at_core_limits(stores: &ExpiringStores)
                 "agent",
                 filler,
             )),
-            recovery_cool_down_until: None,
         };
         stores
             .sessions
@@ -145,7 +144,6 @@ pub(crate) async fn expiring_hold_values_at_core_limits(stores: &ExpiringStores)
                 owner_email: owner_email.clone(),
                 created_at: present(),
                 expires_at: days(1),
-                recovery_cool_down_until: None,
             })
             .await
             .expect("put the longest registration");

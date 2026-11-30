@@ -191,8 +191,7 @@ impl AuthCoreBuilder {
 
         let gate = ReauthGate::new(&deps, &passkey_config, reauth_policy);
 
-        let registrations =
-            PasskeyRegistrations::new(&deps, &passkey_config, recovery_config.cool_down);
+        let registrations = PasskeyRegistrations::new(&deps, &passkey_config);
 
         let passkey = PasskeyManager::new(&deps, registrations.clone(), passkey_config);
 

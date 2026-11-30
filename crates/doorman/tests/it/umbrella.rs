@@ -50,7 +50,6 @@ async fn umbrella_prelude_builds_the_stack() -> std::result::Result<(), Box<dyn 
     })
     .recovery(RecoveryConfig {
         token_lifetime: Lifetime::new(Duration::from_secs(60 * 10))?,
-        cool_down: CoolDownLength::new(Lifetime::new(Duration::from_secs(60 * 60 * 48))?)?,
     })
     .build();
     let auth = AuthService::builder(core, PurgeSchedule::external())

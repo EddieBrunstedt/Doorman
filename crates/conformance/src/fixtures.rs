@@ -102,6 +102,5 @@ pub(crate) fn passkey(
         transports: vec!["usb".into()],
         backup_eligible: false,
         backup_state: false,
-        recovery_cool_down_until: None,
     }
 }

@@ -13,7 +13,6 @@ use doorman_test_support::request_context;
 
 use crate::common::{
     Harness, authenticator, kinds, logged_in_user, make_user, register_passkey, session_for,
-    session_in_cool_down_for,
 };
 
 fn every_action(other_session: SessionId, spare_passkey: &[u8]) -> [DestructiveAction; 6] {
@@ -81,7 +80,7 @@ async fn fresh_proof(
 }
 
 #[tokio::test]
-async fn every_destructive_action_refuses_cool_down_before_the_policy_asks_for_a_proof() {
+async fn every_destructive_action_needs_a_proof_only_when_the_policy_asks() {
     for gated in [false, true] {
         for index in 0..6 {
             let h = if gated {
@@ -96,15 +95,6 @@ async fn every_destructive_action_refuses_cool_down_before_the_policy_asks_for_a
             let action = every_action(other.session.id, &spare.credential_id)[index].clone();
             let current = alice.session.session.clone();
             let policy = if gated { "gated" } else { "disabled" };
-
-            let cool_down_until = h.clock.now() + jiff::SignedDuration::from_hours(1);
-            let in_cool_down = session_in_cool_down_for(&h, &alice.user, cool_down_until).await;
-            let proof = fresh_proof(&h, &in_cool_down, &mut alice.authenticator).await;
-            let refused = perform(&h, &in_cool_down, action.clone(), Some(proof)).await;
-            assert!(
-                matches!(refused, Err(Error::RecoveryCoolDownActive)),
-                "{action:?} in cool-down under {policy} policy: got {refused:?}",
-            );
 
             let proof = if gated {
                 let refused = perform(&h, &current, action.clone(), None).await;
@@ -169,84 +159,7 @@ async fn adding_a_passkey_needs_a_proof_whenever_any_action_does() {
 }
 
 #[tokio::test]
-async fn a_session_in_recovery_cool_down_still_needs_a_proof_to_add_a_passkey() {
-    let h = gated_harness();
-    let mut alice = logged_in_user(&h, "alice@example.com").await;
-    let until = h.clock.now() + jiff::SignedDuration::from_hours(1);
-    let in_cool_down = session_in_cool_down_for(&h, &alice.user, until).await;
-
-    // A passkey added here would leave cool-down at `until` and could then re-authenticate, so a
-    // stolen recovery session must not add one without a proof.
-    let refused = h
-        .session_manager
-        .start_passkey_registration(&in_cool_down, None, request_context())
-        .await;
-    assert!(
-        matches!(refused, Err(Error::ReauthRequired)),
-        "adding a passkey in cool-down without a proof: got {refused:?}",
-    );
-
-    // A user who still holds a passkey outside cool-down can prove it, and the added passkey
-    // inherits the session's cool-down.
-    let proof = fresh_proof(&h, &in_cool_down, &mut alice.authenticator).await;
-    let (challenge_id, ccr) = h
-        .session_manager
-        .start_passkey_registration(&in_cool_down, Some(proof), request_context())
-        .await
-        .expect("a passkey outside cool-down clears adding another");
-    let response = authenticator().do_registration(ccr);
-    let added = h
-        .session_manager
-        .finish_passkey_registration(
-            &in_cool_down,
-            &challenge_id,
-            &response,
-            Some("backup".into()),
-            request_context(),
-        )
-        .await
-        .expect("finish registration");
-    assert_eq!(added.recovery_cool_down_until, Some(until));
-}
-
-#[tokio::test]
-async fn adding_a_passkey_in_cool_down_names_cool_down_when_no_passkey_can_reauthenticate() {
-    let h = gated_harness();
-    let user = make_user(&h, "recovered@example.com").await;
-    let mut recovered_wa = authenticator();
-    let until = h.clock.now() + jiff::SignedDuration::from_hours(1);
-    register_passkey_in_cool_down(&h, &user, &mut recovered_wa, until).await;
-    let in_cool_down = session_in_cool_down_for(&h, &user, until).await;
-
-    let refused = h
-        .session_manager
-        .start_passkey_registration(&in_cool_down, None, request_context())
-        .await;
-    assert!(
-        matches!(refused, Err(Error::RecoveryCoolDownActive)),
-        "no passkey can re-authenticate yet: got {refused:?}",
-    );
-
-    // Once the cool-down lapses, the same session is asked for a proof and the recovered passkey
-    // can provide it.
-    h.clock.advance(jiff::SignedDuration::from_hours(1));
-    let refused = h
-        .session_manager
-        .start_passkey_registration(&in_cool_down, None, request_context())
-        .await;
-    assert!(
-        matches!(refused, Err(Error::ReauthRequired)),
-        "after cool-down lapses, a proof is required: got {refused:?}",
-    );
-    let proof = fresh_proof(&h, &in_cool_down, &mut recovered_wa).await;
-    h.session_manager
-        .start_passkey_registration(&in_cool_down, Some(proof), request_context())
-        .await
-        .expect("recovered passkey can clear adding another once cool-down lapses");
-}
-
-#[tokio::test]
-async fn a_gated_step_names_why_reauth_is_impossible_when_no_passkey_can_reauthenticate() {
+async fn a_gated_step_names_why_reauth_is_impossible_when_the_user_holds_no_passkey() {
     let h = gated_harness();
 
     // A user who holds no passkeys at all cannot re-authenticate for any gated step.
@@ -264,27 +177,6 @@ async fn a_gated_step_names_why_reauth_is_impossible_when_no_passkey_can_reauthe
     assert!(
         matches!(refused, Err(Error::PasskeyNotFound)),
         "adding a passkey with no passkeys: got {refused:?}",
-    );
-
-    // Even a session outside cool-down gets RecoveryCoolDownActive when every passkey the user
-    // holds is in cool-down.
-    let only_cool_down = make_user(&h, "only-cool-down@example.com").await;
-    let mut wa = authenticator();
-    let until = h.clock.now() + jiff::SignedDuration::from_hours(1);
-    register_passkey_in_cool_down(&h, &only_cool_down, &mut wa, until).await;
-    let ordinary = session_for(&h, &only_cool_down).await;
-    let refused = perform(&h, &ordinary, DestructiveAction::DeleteUser, None).await;
-    assert!(
-        matches!(refused, Err(Error::RecoveryCoolDownActive)),
-        "destructive action when every passkey is in cool-down: got {refused:?}",
-    );
-    let refused = h
-        .session_manager
-        .start_passkey_registration(&ordinary, None, request_context())
-        .await;
-    assert!(
-        matches!(refused, Err(Error::RecoveryCoolDownActive)),
-        "adding a passkey when every passkey is in cool-down: got {refused:?}",
     );
 }
 
@@ -662,213 +554,66 @@ fn scoped_to(
 
 #[tokio::test]
 async fn logging_out_passes_no_gate() {
-    for in_cool_down in [false, true] {
-        let h = gated_harness();
-        let alice = logged_in_user(&h, "owner@example.com").await;
-        let current = if in_cool_down {
-            let until = h.clock.now() + jiff::SignedDuration::from_hours(1);
-            session_in_cool_down_for(&h, &alice.user, until).await
-        } else {
-            alice.session.session.clone()
-        };
-        let mail_before = h.email.sent().len();
+    let h = gated_harness();
+    let alice = logged_in_user(&h, "owner@example.com").await;
+    let current = alice.session.session.clone();
+    let mail_before = h.email.sent().len();
 
-        h.session_manager
-            .log_out(&current, request_context())
+    h.session_manager
+        .log_out(&current, request_context())
+        .await
+        .expect("log out without a proof");
+
+    assert!(
+        h.sessions
+            .find_session_by_id(current.id)
             .await
-            .unwrap_or_else(|err| panic!("in cool-down: {in_cool_down}: {err:?}"));
+            .expect("find session")
+            .is_none(),
+        "the acting session is gone"
+    );
+    assert_eq!(h.email.sent().len(), mail_before, "no other-session notice");
+}
 
+#[tokio::test]
+async fn revoking_the_acting_session_as_another_is_refused_before_the_gate() {
+    for with_proof in [false, true] {
+        let h = gated_harness();
+        let mut alice = logged_in_user(&h, "owner@example.com").await;
+        let current = alice.session.session.clone();
+        let proof = if with_proof {
+            Some(fresh_proof(&h, &current, &mut alice.authenticator).await)
+        } else {
+            None
+        };
+        let audited_before = h.audit.len();
+        let case = format!("with a proof: {with_proof}");
+
+        let action = DestructiveAction::RevokeAnotherSession { id: current.id };
+        let refused = perform(&h, &current, action, proof.clone()).await;
+
+        assert!(
+            matches!(refused, Err(Error::ActingSessionNotRevocable)),
+            "{case}: {refused:?}"
+        );
         assert!(
             h.sessions
                 .find_session_by_id(current.id)
                 .await
                 .expect("find session")
-                .is_none(),
-            "in cool-down: {in_cool_down}: the acting session is gone"
+                .is_some(),
+            "{case}: the acting session stays"
         );
-        assert_eq!(
-            h.email.sent().len(),
-            mail_before,
-            "in cool-down: {in_cool_down}: no other-session notice"
-        );
-    }
-}
-
-#[tokio::test]
-async fn revoking_the_acting_session_as_another_is_refused_before_the_gate() {
-    for in_cool_down in [false, true] {
-        for with_proof in [false, true] {
-            let h = gated_harness();
-            let mut alice = logged_in_user(&h, "owner@example.com").await;
-            let current = if in_cool_down {
-                let until = h.clock.now() + jiff::SignedDuration::from_hours(1);
-                session_in_cool_down_for(&h, &alice.user, until).await
-            } else {
-                alice.session.session.clone()
-            };
-            let proof = if with_proof {
-                Some(fresh_proof(&h, &current, &mut alice.authenticator).await)
-            } else {
-                None
-            };
-            let audited_before = h.audit.len();
-            let case = format!("in cool-down: {in_cool_down}, with a proof: {with_proof}");
-
-            let action = DestructiveAction::RevokeAnotherSession { id: current.id };
-            let refused = perform(&h, &current, action, proof.clone()).await;
-
-            assert!(
-                matches!(refused, Err(Error::ActingSessionNotRevocable)),
-                "{case}: {refused:?}"
-            );
-            assert!(
-                h.sessions
-                    .find_session_by_id(current.id)
-                    .await
-                    .expect("find session")
-                    .is_some(),
-                "{case}: the acting session stays"
-            );
-            assert_eq!(h.audit.len(), audited_before, "{case}: nothing is audited");
-            if let Some(proof) = proof
-                && !in_cool_down
-            {
-                perform(
-                    &h,
-                    &current,
-                    DestructiveAction::RevokeOtherSessions,
-                    Some(proof),
-                )
-                .await
-                .unwrap_or_else(|err| panic!("{case}: the proof is still unused: {err:?}"));
-            }
+        assert_eq!(h.audit.len(), audited_before, "{case}: nothing is audited");
+        if let Some(proof) = proof {
+            perform(
+                &h,
+                &current,
+                DestructiveAction::RevokeOtherSessions,
+                Some(proof),
+            )
+            .await
+            .unwrap_or_else(|err| panic!("{case}: the proof is still unused: {err:?}"));
         }
     }
-}
-
-async fn register_passkey_in_cool_down(
-    h: &Harness,
-    user: &doorman_core::storage::User,
-    wa: &mut common::ResidentAuthenticator,
-    cool_down_until: jiff::Timestamp,
-) -> StoredPasskey {
-    let session = session_in_cool_down_for(h, user, cool_down_until).await;
-    // A fixture gives the user a passkey in cool-down whatever reauthentication policy the test
-    // runs under.
-    let sessions = h.another_process().sessions;
-    let (challenge_id, ccr) = sessions
-        .start_passkey_registration(&session, None, request_context())
-        .await
-        .expect("start registration");
-    let response = wa.do_registration(ccr);
-    let registered = sessions
-        .finish_passkey_registration(
-            &session,
-            &challenge_id,
-            &response,
-            Some("in cool-down".into()),
-            request_context(),
-        )
-        .await
-        .expect("finish registration");
-    h.sessions
-        .delete_session(session.id)
-        .await
-        .expect("drop registering session");
-    h.passkeys
-        .find_passkey_by_credential_id(&registered.credential_id)
-        .await
-        .expect("lookup")
-        .expect("registered passkey stored")
-}
-
-#[tokio::test]
-async fn a_passkey_in_recovery_cool_down_cannot_reauthenticate() {
-    let h = gated_harness();
-    let alice = logged_in_user(&h, "alice@example.com").await;
-    let current = alice.session.session.clone();
-    assert!(!current.is_in_recovery_cool_down());
-    let mut recovered_wa = authenticator();
-    let until = h.clock.now() + jiff::SignedDuration::from_hours(1);
-    let recovered = register_passkey_in_cool_down(&h, &alice.user, &mut recovered_wa, until).await;
-
-    let (challenge_id, options) = h
-        .session_manager
-        .start_reauth(&current, request_context())
-        .await
-        .expect("reauth start");
-    assert!(
-        options
-            .public_key
-            .allow_credentials
-            .iter()
-            .all(|c| c.id.as_slice() != recovered.credential_id.as_slice()),
-        "the challenge names the passkey in cool-down"
-    );
-    assert!(
-        !options.public_key.allow_credentials.is_empty(),
-        "the challenge names the user's other passkey"
-    );
-
-    let assertion =
-        recovered_wa.do_scoped_authentication(scoped_to(options, &recovered.credential_id));
-    let refused = perform(
-        &h,
-        &current,
-        DestructiveAction::DeleteUser,
-        Some(ReauthProof {
-            challenge_id,
-            assertion,
-        }),
-    )
-    .await;
-    assert!(
-        matches!(refused, Err(Error::AuthenticationFailed)),
-        "a passkey in cool-down cleared a destructive action: {refused:?}"
-    );
-    assert!(
-        h.users
-            .find_user_by_id(alice.user.id)
-            .await
-            .expect("lookup")
-            .is_some(),
-        "the user is untouched"
-    );
-}
-
-#[tokio::test]
-async fn reauth_start_is_refused_when_every_passkey_is_in_recovery_cool_down() {
-    let h = gated_harness();
-    let user = make_user(&h, "alice@example.com").await;
-    let mut wa = authenticator();
-    let until = h.clock.now() + jiff::SignedDuration::from_hours(1);
-    register_passkey_in_cool_down(&h, &user, &mut wa, until).await;
-    let current = session_for(&h, &user).await;
-
-    let refused = h
-        .session_manager
-        .start_reauth(&current, request_context())
-        .await;
-    assert!(
-        matches!(refused, Err(Error::RecoveryCoolDownActive)),
-        "got: {refused:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_passkey_reauthenticates_once_its_recovery_cool_down_lapses() {
-    let h = gated_harness();
-    let user = make_user(&h, "alice@example.com").await;
-    let mut wa = authenticator();
-    let until = h.clock.now() + jiff::SignedDuration::from_hours(1);
-    register_passkey_in_cool_down(&h, &user, &mut wa, until).await;
-    let current = session_for(&h, &user).await;
-
-    h.clock.advance(jiff::SignedDuration::from_hours(1));
-    let proof = fresh_proof(&h, &current, &mut wa).await;
-    let performed = perform(&h, &current, DestructiveAction::DeleteUser, Some(proof)).await;
-    assert!(
-        matches!(performed, Ok(CurrentSession::Ended)),
-        "got: {performed:?}"
-    );
 }

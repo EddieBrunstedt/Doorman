@@ -19,8 +19,7 @@ CREATE TABLE sessions (
     last_used_at DATETIME(6) NOT NULL,
     expires_at DATETIME(6) NOT NULL,
     ip VARCHAR(45) NOT NULL,
-    user_agent TEXT,
-    recovery_cool_down_until DATETIME(6)
+    user_agent TEXT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE INDEX idx_sessions_user_id ON sessions(user_id);
 CREATE INDEX idx_sessions_expires_at ON sessions(expires_at);
@@ -48,8 +47,7 @@ CREATE TABLE passkeys (
     aaguid VARCHAR(36),
     transports VARCHAR(255) NOT NULL DEFAULT '',
     backup_eligible BOOLEAN NOT NULL DEFAULT FALSE,
-    backup_state BOOLEAN NOT NULL DEFAULT FALSE,
-    recovery_cool_down_until DATETIME(6)
+    backup_state BOOLEAN NOT NULL DEFAULT FALSE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE INDEX idx_passkeys_user_id ON passkeys(user_id);
 
@@ -60,8 +58,7 @@ CREATE TABLE passkey_registrations (
     state BLOB NOT NULL,
     owner_email VARCHAR(255),
     created_at DATETIME(6) NOT NULL,
-    expires_at DATETIME(6) NOT NULL,
-    recovery_cool_down_until DATETIME(6)
+    expires_at DATETIME(6) NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE INDEX idx_passkey_registrations_user_id ON passkey_registrations(user_id);
 CREATE INDEX idx_passkey_registrations_expires_at ON passkey_registrations(expires_at);

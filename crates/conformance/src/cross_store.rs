@@ -61,7 +61,6 @@ pub(crate) async fn single_use_under_concurrency(stores: &ExpiringStores) {
             owner_email: None,
             created_at: now,
             expires_at: days(365),
-            recovery_cool_down_until: None,
         })
         .await
         .expect("put registration");
@@ -120,7 +119,6 @@ pub(crate) async fn owner_indexes_track_removals(stores: &ExpiringStores) {
         expires_at,
         ip: "192.0.2.1".parse().expect("client IP"),
         user_agent: None,
-        recovery_cool_down_until: None,
     };
     let deleted = session("index-deleted-session", b"cred-keep", days(365));
     let expired = session("index-expired-session", b"cred-keep", days(-1));
@@ -232,7 +230,6 @@ pub(crate) async fn owner_indexes_track_removals(stores: &ExpiringStores) {
         owner_email: None,
         created_at: days(-2),
         expires_at,
-        recovery_cool_down_until: None,
     };
     let taken = registration("index-taken-registration", days(365));
     let expired = registration("index-expired-registration", days(-1));
@@ -349,7 +346,6 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
         expires_at: days(365),
         ip: "192.0.2.1".parse().expect("client IP"),
         user_agent: None,
-        recovery_cool_down_until: None,
     };
     let original = session(owner, "duplicate-session");
     sessions
@@ -500,7 +496,6 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
         owner_email: None,
         created_at: now,
         expires_at: days(365),
-        recovery_cool_down_until: None,
     };
     challenges
         .put_registration(registration.clone())

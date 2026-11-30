@@ -196,8 +196,8 @@ macro_rules! sqlx_stores {
                 session: $crate::stores::__reexport::Session,
             ) -> $crate::stores::__reexport::StorageResult<()> {
                 let sql = $ph(
-                    "INSERT INTO sessions (id, user_id, credential_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent, recovery_cool_down_until)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO sessions (id, user_id, credential_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 );
                 ::sqlx::query(::sqlx::AssertSqlSafe(sql))
                     .bind($crate::common::uuid_to_bytes(session.id.0))
@@ -211,7 +211,6 @@ macro_rules! sqlx_stores {
                     .bind($ts(session.expires_at)?)
                     .bind(session.ip.to_string())
                     .bind(&session.user_agent)
-                    .bind($ts(session.recovery_cool_down_until)?)
                     .execute(&self.pool)
                     .await
                     .map_err($crate::common::storage_err)?;
@@ -244,7 +243,7 @@ macro_rules! sqlx_stores {
                 Option<$crate::stores::__reexport::Session>,
             > {
                 let sql = $ph(
-                    "SELECT id, user_id, credential_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent, recovery_cool_down_until
+                    "SELECT id, user_id, credential_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent
                      FROM sessions WHERE token_hash = ?",
                 );
                 let row = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
@@ -262,7 +261,7 @@ macro_rules! sqlx_stores {
                 Option<$crate::stores::__reexport::Session>,
             > {
                 let sql = $ph(
-                    "SELECT id, user_id, credential_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent, recovery_cool_down_until
+                    "SELECT id, user_id, credential_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent
                      FROM sessions WHERE id = ?",
                 );
                 let row = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
@@ -280,7 +279,7 @@ macro_rules! sqlx_stores {
                 Vec<$crate::stores::__reexport::Session>,
             > {
                 let sql = $ph(
-                    "SELECT id, user_id, credential_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent, recovery_cool_down_until
+                    "SELECT id, user_id, credential_id, token_hash, transport, dpop_jkt, created_at, last_used_at, expires_at, ip, user_agent
                      FROM sessions WHERE user_id = ?",
                 );
                 let rows = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
@@ -392,7 +391,6 @@ macro_rules! sqlx_stores {
                 expires_at: $read_ts(&row, "expires_at")?,
                 ip: $crate::common::client_ip_from_str(&ip)?,
                 user_agent: row.try_get("user_agent").map_err($crate::common::storage_err)?,
-                recovery_cool_down_until: $read_opt_ts(&row, "recovery_cool_down_until")?,
             })
         }
 
@@ -587,8 +585,8 @@ macro_rules! sqlx_stores {
                 let sql = $ph(
                     "INSERT INTO passkeys
                      (credential_id, user_id, passkey, name, created_at, last_used_at,
-                      aaguid, transports, backup_eligible, backup_state, recovery_cool_down_until)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                      aaguid, transports, backup_eligible, backup_state)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 );
                 ::sqlx::query(::sqlx::AssertSqlSafe(sql))
                     .bind(&passkey.credential_id)
@@ -601,7 +599,6 @@ macro_rules! sqlx_stores {
                     .bind($crate::common::transports_to_str(&passkey.transports))
                     .bind(passkey.backup_eligible)
                     .bind(passkey.backup_state)
-                    .bind($ts(passkey.recovery_cool_down_until)?)
                     .execute(&self.pool)
                     .await
                     .map_err($crate::common::storage_err)?;
@@ -663,7 +660,7 @@ macro_rules! sqlx_stores {
             > {
                 let sql = $ph(
                     "SELECT credential_id, user_id, passkey, name, created_at, last_used_at,
-                            aaguid, transports, backup_eligible, backup_state, recovery_cool_down_until
+                            aaguid, transports, backup_eligible, backup_state
                      FROM passkeys WHERE user_id = ?",
                 );
                 let rows = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
@@ -682,7 +679,7 @@ macro_rules! sqlx_stores {
             > {
                 let sql = $ph(
                     "SELECT credential_id, user_id, passkey, name, created_at, last_used_at,
-                            aaguid, transports, backup_eligible, backup_state, recovery_cool_down_until
+                            aaguid, transports, backup_eligible, backup_state
                      FROM passkeys WHERE credential_id = ?",
                 );
                 let row = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
@@ -745,7 +742,6 @@ macro_rules! sqlx_stores {
                     .try_get("backup_eligible")
                     .map_err($crate::common::storage_err)?,
                 backup_state: row.try_get("backup_state").map_err($crate::common::storage_err)?,
-                recovery_cool_down_until: $read_opt_ts(&row, "recovery_cool_down_until")?,
             })
         }
 
@@ -760,8 +756,8 @@ macro_rules! sqlx_stores {
                 value: $crate::stores::__reexport::StoredPasskeyRegistration,
             ) -> $crate::stores::__reexport::StorageResult<()> {
                 let sql = $ph(
-                    "INSERT INTO passkey_registrations (token_hash, purpose, user_id, state, owner_email, created_at, expires_at, recovery_cool_down_until)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO passkey_registrations (token_hash, purpose, user_id, state, owner_email, created_at, expires_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?)",
                 );
                 ::sqlx::query(::sqlx::AssertSqlSafe(sql))
                     .bind($crate::common::token_hash_bytes(&value.token_hash))
@@ -771,7 +767,6 @@ macro_rules! sqlx_stores {
                     .bind(&value.owner_email)
                     .bind($ts(value.created_at)?)
                     .bind($ts(value.expires_at)?)
-                    .bind($ts(value.recovery_cool_down_until)?)
                     .execute(&self.pool)
                     .await
                     .map_err($crate::common::storage_err)?;
@@ -789,7 +784,7 @@ macro_rules! sqlx_stores {
                     pool: self.pool,
                     ph: $ph,
                     table: "passkey_registrations",
-                    cols: "token_hash, purpose, user_id, state, owner_email, created_at, expires_at, recovery_cool_down_until",
+                    cols: "token_hash, purpose, user_id, state, owner_email, created_at, expires_at",
                     filter: "token_hash = ?",
                     binds: [$crate::common::token_hash_bytes(hash)],
                     map: row_to_registration,
@@ -816,7 +811,7 @@ macro_rules! sqlx_stores {
                 Vec<$crate::stores::__reexport::StoredPasskeyRegistration>,
             > {
                 let sql = $ph(
-                    "SELECT token_hash, purpose, user_id, state, owner_email, created_at, expires_at, recovery_cool_down_until
+                    "SELECT token_hash, purpose, user_id, state, owner_email, created_at, expires_at
                      FROM passkey_registrations WHERE user_id = ?",
                 );
                 let rows = ::sqlx::query(::sqlx::AssertSqlSafe(sql))
@@ -907,7 +902,6 @@ macro_rules! sqlx_stores {
                 owner_email: row.try_get("owner_email").map_err($crate::common::storage_err)?,
                 created_at: $read_ts(&row, "created_at")?,
                 expires_at: $read_ts(&row, "expires_at")?,
-                recovery_cool_down_until: $read_opt_ts(&row, "recovery_cool_down_until")?,
             })
         }
 

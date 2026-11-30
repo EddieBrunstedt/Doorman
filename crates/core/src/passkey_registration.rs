@@ -13,8 +13,6 @@ use crate::passkey::{
     PasskeyConfig, PasskeyMetadata, PasskeyName, StartedRegistration, check_credential_id,
 };
 use crate::passkey_format;
-use crate::recovery::CoolDownLength;
-use crate::recovery_cool_down::RecoveryCoolDown;
 use crate::session::SessionContext;
 use crate::session_records::LiveSession;
 use crate::storage::{RegistrationPurpose, SessionId, StoredPasskey, User, UserId};
@@ -96,15 +94,10 @@ pub(crate) struct PasskeyRegistrations {
     audit: AuditDispatch,
     webauthn: Arc<Webauthn>,
     max_passkeys_per_user: Option<NonZeroU32>,
-    recovery_cool_down: CoolDownLength,
 }
 
 impl PasskeyRegistrations {
-    pub(crate) fn new(
-        deps: &CoreDeps,
-        config: &PasskeyConfig,
-        recovery_cool_down: CoolDownLength,
-    ) -> Self {
+    pub(crate) fn new(deps: &CoreDeps, config: &PasskeyConfig) -> Self {
         Self {
             records: UserRecords::new(deps),
             challenges: PasskeyChallenges::from_deps(deps, config),
@@ -112,7 +105,6 @@ impl PasskeyRegistrations {
             audit: deps.audit.clone(),
             webauthn: config.relying_party.webauthn().clone(),
             max_passkeys_per_user: config.max_passkeys_per_user,
-            recovery_cool_down,
         }
     }
 
@@ -130,16 +122,11 @@ impl PasskeyRegistrations {
         &self,
         source: RegistrationSource<'_>,
     ) -> Result<std::result::Result<StartedRegistration, OwnerRefusal>> {
-        let now = self.clock.now();
-        let (user, cool_down) = match source {
-            RegistrationSource::RecoveryLink(user) => (
-                user.clone(),
-                RecoveryCoolDown::start(now, self.recovery_cool_down),
-            ),
-            RegistrationSource::Session(session) => (
-                self.records.find_active(session.user_id).await?,
-                RecoveryCoolDown::of_session(session, now),
-            ),
+        let user = match source {
+            RegistrationSource::RecoveryLink(user) => user.clone(),
+            RegistrationSource::Session(session) => {
+                self.records.find_active(session.user_id).await?
+            }
         };
         let issued = self
             .challenges
@@ -148,7 +135,6 @@ impl PasskeyRegistrations {
                 source.purpose(),
                 source.session_id(),
                 source.owner_email(),
-                cool_down,
             )
             .await?;
         Ok(issued.map(|(challenge_id, options)| {
@@ -174,13 +160,7 @@ impl PasskeyRegistrations {
             .challenges
             .redeem_signup_registration(challenge_id, &actor)
             .await?;
-        let passkey = self.verify(
-            redeemed.user_id,
-            &redeemed.state,
-            response,
-            name,
-            RecoveryCoolDown::NONE,
-        )?;
+        let passkey = self.verify(redeemed.user_id, &redeemed.state, response, name)?;
         // The user row is written only once both the email link and the passkey ceremony have
         // succeeded, so an unfinished signup leaves no user row behind.
         let Some(user) = self
@@ -245,15 +225,7 @@ impl PasskeyRegistrations {
         if purpose != RegistrationPurpose::Recovery {
             self.enforce_passkey_cap(user_id, held)?;
         }
-        let cool_down = match purpose {
-            // A recovery starts its cool-down again when the registration finishes, so a slow
-            // ceremony never eats into it; the later deadline wins.
-            RegistrationPurpose::Recovery => redeemed.cool_down.extended_by(
-                RecoveryCoolDown::start(self.clock.now(), self.recovery_cool_down),
-            ),
-            RegistrationPurpose::Signup | RegistrationPurpose::AddPasskey => redeemed.cool_down,
-        };
-        let passkey = self.verify(user_id, &redeemed.state, response, name, cool_down)?;
+        let passkey = self.verify(user_id, &redeemed.state, response, name)?;
         // The owner can be disabled or deleted after the redemption checked them, so the
         // registration is refused as if that had come first.
         let user = match self.records.add_passkey(&passkey).await? {
@@ -299,7 +271,6 @@ impl PasskeyRegistrations {
         state: &PasskeyRegistration,
         response: &RegisterPublicKeyCredential,
         name: Option<PasskeyName>,
-        cool_down: RecoveryCoolDown,
     ) -> Result<StoredPasskey> {
         let passkey = self
             .webauthn
@@ -326,7 +297,6 @@ impl PasskeyRegistrations {
             transports: metadata.transports,
             backup_eligible: metadata.backup_eligible,
             backup_state: metadata.backup_state,
-            recovery_cool_down_until: cool_down.until(),
         })
     }
 }

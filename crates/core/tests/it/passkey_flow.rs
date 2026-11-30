@@ -17,7 +17,7 @@ use crate::common::{
     Harness, RECOVERY_URL, assert_discoverable_request_options,
     assert_resident_registration_options, authenticator, kinds, last_email_change_token, log_in,
     logged_in_user, make_user, passkey_config, passkey_count, provision_user, register_passkey,
-    session_count, session_for, session_in_cool_down_for, token_from_email, within_deadline,
+    session_count, session_for, token_from_email, within_deadline,
 };
 
 #[tokio::test]
@@ -46,7 +46,6 @@ async fn register_then_discoverable_authenticate_round_trip() {
         .expect("finish_registration");
     assert_eq!(passkey.user_id, user.id);
     assert_eq!(passkey.name.as_deref(), Some("Alice's Mac"));
-    assert_eq!(passkey.recovery_cool_down_until, None);
     assert_eq!(passkey_count(&h, user.id).await, 1);
     let err = h
         .session_manager
@@ -93,7 +92,6 @@ async fn register_then_discoverable_authenticate_round_trip() {
         .expect("find passkey")
         .expect("passkey persisted");
     assert!(stored.last_used_at.is_some(), "last_used_at advanced");
-    assert_eq!(stored.recovery_cool_down_until, None);
 
     let events = kinds(&h.audit.events());
     assert!(
@@ -1124,55 +1122,6 @@ async fn remove_passkey_notice_failure_does_not_undo_removal() {
 }
 
 #[tokio::test]
-async fn remove_passkey_refused_during_recovery_cool_down() {
-    let h = Harness::fresh();
-    let user = make_user(&h, "cool-down@example.com").await;
-    let mut wa = authenticator();
-    let passkey = register_passkey(&h, user.id, &mut wa, Some("only key")).await;
-    let cool_down_until = h.clock.now() + SignedDuration::from_hours(24);
-    let in_cool_down = session_in_cool_down_for(&h, &user, cool_down_until).await;
-    let mail_before = h.email.sent().len();
-
-    let err = h
-        .session_manager
-        .perform(
-            &in_cool_down,
-            DestructiveAction::RemovePasskey {
-                credential_id: passkey.credential_id.clone(),
-            },
-            None,
-            request_context(),
-        )
-        .await
-        .expect_err("removal must be refused during the cool-down");
-    assert!(matches!(err, Error::RecoveryCoolDownActive));
-    assert_eq!(
-        passkey_count(&h, user.id).await,
-        1,
-        "the passkey is left intact"
-    );
-    assert_eq!(
-        h.email.sent().len(),
-        mail_before,
-        "no removal notice is sent when the gate trips",
-    );
-
-    h.clock.advance(SignedDuration::from_hours(25));
-    h.session_manager
-        .perform(
-            &in_cool_down,
-            DestructiveAction::RemovePasskey {
-                credential_id: passkey.credential_id.clone(),
-            },
-            None,
-            request_context(),
-        )
-        .await
-        .expect("removal allowed once the cool-down lapses");
-    assert_eq!(passkey_count(&h, user.id).await, 0);
-}
-
-#[tokio::test]
 async fn removing_a_passkey_ends_the_sessions_it_started() {
     let h = Harness::builder()
         .session_config(SessionConfig::default())
@@ -1218,7 +1167,6 @@ async fn removing_a_passkey_ends_the_sessions_it_started() {
         )
         .await
         .expect("finish");
-    assert!(recovered.session.session.is_in_recovery_cool_down());
 
     let outcome = h
         .session_manager
@@ -1602,50 +1550,6 @@ async fn rename_missing_passkey_fails() {
         .await
         .expect_err("missing passkey");
     assert!(matches!(err, Error::PasskeyNotFound));
-}
-
-#[tokio::test]
-async fn rename_passkey_allowed_during_recovery_cool_down() {
-    let h = Harness::fresh();
-    let user = make_user(&h, "cool-down-rename@example.com").await;
-    let mut wa = authenticator();
-    let passkey = register_passkey(&h, user.id, &mut wa, Some("only key")).await;
-    let cool_down_until = h.clock.now() + SignedDuration::from_hours(24);
-    let in_cool_down = session_in_cool_down_for(&h, &user, cool_down_until).await;
-
-    let updated = h
-        .session_manager
-        .rename_passkey(
-            &in_cool_down,
-            &passkey.credential_id,
-            Some("renamed during cool-down".into()),
-            request_context(),
-        )
-        .await
-        .expect("rename allowed during the cool-down");
-    assert_eq!(updated.name.as_deref(), Some("renamed during cool-down"));
-}
-
-#[tokio::test]
-async fn start_registration_from_ordinary_session_carries_no_cool_down() {
-    let h = Harness::fresh();
-    let user = make_user(&h, "ordinary@example.com").await;
-    let mut wa = authenticator();
-    let session = session_for(&h, &user).await;
-
-    let (challenge_id, ccr) = h
-        .session_manager
-        .start_passkey_registration(&session, None, request_context())
-        .await
-        .expect("start_registration");
-    let response = wa.do_registration(ccr);
-    let passkey = h
-        .session_manager
-        .finish_passkey_registration(&session, &challenge_id, &response, None, request_context())
-        .await
-        .expect("finish_registration");
-
-    assert_eq!(passkey.recovery_cool_down_until, None);
 }
 
 #[tokio::test]

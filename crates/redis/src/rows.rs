@@ -73,7 +73,6 @@ pub(crate) struct SessionRow {
     expires_at: Timestamp,
     ip: String,
     user_agent: Option<String>,
-    recovery_cool_down_until: Option<Timestamp>,
 }
 
 impl Stored for Session {
@@ -91,7 +90,6 @@ impl Stored for Session {
             expires_at,
             ip,
             user_agent,
-            recovery_cool_down_until,
         } = self;
         SessionRow {
             id: id.0,
@@ -105,7 +103,6 @@ impl Stored for Session {
             expires_at: *expires_at,
             ip: ip.to_string(),
             user_agent: user_agent.clone(),
-            recovery_cool_down_until: *recovery_cool_down_until,
         }
     }
 
@@ -122,7 +119,6 @@ impl Stored for Session {
             expires_at: row.expires_at,
             ip: client_ip_from_str(&row.ip)?,
             user_agent: row.user_agent,
-            recovery_cool_down_until: row.recovery_cool_down_until,
         })
     }
 }
@@ -186,7 +182,6 @@ pub(crate) struct PasskeyRegistrationRow {
     owner_email: Option<String>,
     created_at: Timestamp,
     expires_at: Timestamp,
-    recovery_cool_down_until: Option<Timestamp>,
 }
 
 impl Stored for StoredPasskeyRegistration {
@@ -201,7 +196,6 @@ impl Stored for StoredPasskeyRegistration {
             owner_email,
             created_at,
             expires_at,
-            recovery_cool_down_until,
         } = self;
         PasskeyRegistrationRow {
             token_hash: Hex(token_hash.0),
@@ -211,7 +205,6 @@ impl Stored for StoredPasskeyRegistration {
             owner_email: owner_email.clone(),
             created_at: *created_at,
             expires_at: *expires_at,
-            recovery_cool_down_until: *recovery_cool_down_until,
         }
     }
 
@@ -224,7 +217,6 @@ impl Stored for StoredPasskeyRegistration {
             owner_email: row.owner_email,
             created_at: row.created_at,
             expires_at: row.expires_at,
-            recovery_cool_down_until: row.recovery_cool_down_until,
         })
     }
 }
@@ -354,7 +346,6 @@ mod tests {
                 "expires_at": EXPIRES,
                 "ip": "192.0.2.1",
                 "user_agent": "Mozilla/5.0",
-                "recovery_cool_down_until": null,
             }),
             Session {
                 id: SessionId(uuid(SESSION_ID)),
@@ -367,7 +358,6 @@ mod tests {
                 expires_at: at(EXPIRES),
                 ip: "192.0.2.1".parse().expect("client IP"),
                 user_agent: Some("Mozilla/5.0".to_owned()),
-                recovery_cool_down_until: None,
             },
         );
         assert_format(
@@ -383,7 +373,6 @@ mod tests {
                 "expires_at": EXPIRES,
                 "ip": "2001:db8::1",
                 "user_agent": null,
-                "recovery_cool_down_until": USED,
             }),
             Session {
                 id: SessionId(uuid(SESSION_ID)),
@@ -398,7 +387,6 @@ mod tests {
                 expires_at: at(EXPIRES),
                 ip: "2001:db8::1".parse().expect("client IP"),
                 user_agent: None,
-                recovery_cool_down_until: Some(at(USED)),
             },
         );
         assert_format(
@@ -453,7 +441,6 @@ mod tests {
                 "owner_email": "user@example.com",
                 "created_at": CREATED,
                 "expires_at": EXPIRES,
-                "recovery_cool_down_until": USED,
             }),
             StoredPasskeyRegistration {
                 token_hash: TokenHash([0x34; 32]),
@@ -463,7 +450,6 @@ mod tests {
                 owner_email: Some("user@example.com".to_owned()),
                 created_at: at(CREATED),
                 expires_at: at(EXPIRES),
-                recovery_cool_down_until: Some(at(USED)),
             },
         );
         assert_format(

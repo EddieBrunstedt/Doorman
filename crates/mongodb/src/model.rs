@@ -194,9 +194,6 @@ pub(crate) fn session_to_doc(session: &Session) -> Document {
     if let Some(ua) = &session.user_agent {
         doc.insert("user_agent", ua.clone());
     }
-    if let Some(ts) = session.recovery_cool_down_until {
-        doc.insert("recovery_cool_down_until", to_bson_dt(ts));
-    }
     doc
 }
 
@@ -222,7 +219,6 @@ pub(crate) fn session_from_doc(doc: &Document) -> StorageResult<Session> {
         expires_at: get_dt(doc, "expires_at")?,
         ip: client_ip_from_str(&get_str(doc, "ip")?)?,
         user_agent: get_opt_str(doc, "user_agent")?,
-        recovery_cool_down_until: get_opt_dt(doc, "recovery_cool_down_until")?,
     })
 }
 
@@ -289,9 +285,6 @@ pub(crate) fn passkey_to_doc(passkey: &StoredPasskey) -> Document {
     if let Some(aaguid) = passkey.aaguid {
         doc.insert("aaguid", aaguid.to_string());
     }
-    if let Some(ts) = passkey.recovery_cool_down_until {
-        doc.insert("recovery_cool_down_until", to_bson_dt(ts));
-    }
     doc
 }
 
@@ -307,7 +300,6 @@ pub(crate) fn passkey_from_doc(doc: &Document) -> StorageResult<StoredPasskey> {
         transports: get_str_array(doc, "transports")?,
         backup_eligible: get_bool(doc, "backup_eligible")?,
         backup_state: get_bool(doc, "backup_state")?,
-        recovery_cool_down_until: get_opt_dt(doc, "recovery_cool_down_until")?,
     })
 }
 
@@ -324,9 +316,6 @@ pub(crate) fn pkreg_to_doc(value: &StoredPasskeyRegistration) -> Document {
     if let Some(email) = &value.owner_email {
         doc.insert("owner_email", email.clone());
     }
-    if let Some(ts) = value.recovery_cool_down_until {
-        doc.insert("recovery_cool_down_until", to_bson_dt(ts));
-    }
     doc
 }
 
@@ -339,7 +328,6 @@ pub(crate) fn pkreg_from_doc(doc: &Document) -> StorageResult<StoredPasskeyRegis
         owner_email: get_opt_str(doc, "owner_email")?,
         created_at: get_dt(doc, "created_at")?,
         expires_at: get_dt(doc, "expires_at")?,
-        recovery_cool_down_until: get_opt_dt(doc, "recovery_cool_down_until")?,
     })
 }
 

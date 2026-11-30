@@ -373,7 +373,6 @@ mod tests {
             expires_at,
             ip: "192.0.2.1".parse().expect("client IP"),
             user_agent: None,
-            recovery_cool_down_until: None,
         }
     }
 

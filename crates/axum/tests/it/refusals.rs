@@ -4,7 +4,7 @@ use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::http::{Method, Request, StatusCode};
 use axum::routing::post;
-use doorman_axum::dto::{PasskeyDto, Reauthentication};
+use doorman_axum::dto::Reauthentication;
 use doorman_axum::{AuthService, PurgeSchedule};
 use doorman_core::assembly::AuthCoreRequired;
 use doorman_core::memory::InMemoryStorage;
@@ -65,94 +65,26 @@ async fn a_session_id_that_is_malformed_or_another_users_is_not_found() {
 }
 
 #[tokio::test]
-async fn destructive_routes_refuse_a_session_in_recovery_cool_down() {
-    let app = TestApp::new();
-    let (signed_up, _) = app.signup("alice@example.com").await;
-    let mut authenticator = ResidentAuthenticator::new(&rp_origin());
-    let recovered = app.recover("alice@example.com", &mut authenticator).await;
-    let passkeys: Vec<PasskeyDto> = app
-        .get("/auth/passkey")
-        .session(&recovered)
-        .send()
-        .await
-        .json();
-
-    let routes = [
-        (
-            Method::DELETE,
-            format!("/auth/passkey/{}", passkeys[0].credential_id),
-            json!({}),
-        ),
-        (
-            Method::DELETE,
-            format!("/auth/sessions/{}", signed_up.session.id),
-            json!({}),
-        ),
-        (Method::DELETE, "/auth/sessions".to_owned(), json!({})),
-        (Method::POST, "/auth/logout-all".to_owned(), json!({})),
-        (
-            Method::POST,
-            "/auth/user/email".to_owned(),
-            json!({ "new_email": "new@example.com" }),
-        ),
-        (Method::DELETE, "/auth/user".to_owned(), json!({})),
-    ];
-
-    for (method, path, body) in routes {
-        let reply = app
-            .call(method.clone(), &path)
-            .session(&recovered)
-            .json(&body)
-            .send()
-            .await;
-        assert_eq!(reply.status, StatusCode::CONFLICT, "{method} {path}");
-        assert_eq!(
-            reply.error_code(),
-            "recovery_cool_down_active",
-            "{method} {path}"
-        );
-    }
-    assert!(app.is_authenticated(&signed_up).await);
-}
-
-#[tokio::test]
 async fn deleting_the_acting_session_logs_out_without_a_gate() {
-    for in_cool_down in [false, true] {
-        let app = TestApp::with(
-            |r| {
-                harness_core(AuthCoreRequired {
-                    reauthentication: ReauthPolicy::required_for([
-                        ReauthAction::RevokeAnotherSession,
-                    ]),
-                    ..r
-                })
-            },
-            |b| b,
-        );
-        let (signed_up, _) = app.signup("alice@example.com").await;
-        let acting = if in_cool_down {
-            let mut authenticator = ResidentAuthenticator::new(&rp_origin());
-            app.recover("alice@example.com", &mut authenticator).await
-        } else {
-            signed_up.clone()
-        };
+    let app = TestApp::with(
+        |r| {
+            harness_core(AuthCoreRequired {
+                reauthentication: ReauthPolicy::required_for([ReauthAction::RevokeAnotherSession]),
+                ..r
+            })
+        },
+        |b| b,
+    );
+    let (acting, _) = app.signup("alice@example.com").await;
 
-        let reply = app
-            .delete(&format!("/auth/sessions/{}", acting.session.id))
-            .session(&acting)
-            .send()
-            .await;
+    let reply = app
+        .delete(&format!("/auth/sessions/{}", acting.session.id))
+        .session(&acting)
+        .send()
+        .await;
 
-        assert_eq!(
-            reply.status,
-            StatusCode::NO_CONTENT,
-            "in cool-down: {in_cool_down}"
-        );
-        assert!(
-            !app.is_authenticated(&acting).await,
-            "in cool-down: {in_cool_down}"
-        );
-    }
+    assert_eq!(reply.status, StatusCode::NO_CONTENT);
+    assert!(!app.is_authenticated(&acting).await);
 }
 
 #[derive(Debug, Clone, Copy)]

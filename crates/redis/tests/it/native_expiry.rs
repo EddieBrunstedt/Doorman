@@ -23,7 +23,6 @@ fn session(token: &str, now: Timestamp, expires_at: Timestamp) -> Session {
         expires_at,
         ip: "192.0.2.1".parse().expect("client IP"),
         user_agent: None,
-        recovery_cool_down_until: None,
     }
 }
 
@@ -137,7 +136,6 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
         owner_email: None,
         created_at: now,
         expires_at: now + SignedDuration::from_mins(5),
-        recovery_cool_down_until: None,
     };
     stores
         .passkey_challenges

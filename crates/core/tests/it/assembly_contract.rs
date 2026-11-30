@@ -10,7 +10,6 @@ use doorman_core::memory::InMemoryStorage;
 use doorman_core::passkey::PasskeyConfig;
 use doorman_core::rate_limit::RateLimiting;
 use doorman_core::reauth::ReauthPolicy;
-use doorman_core::recovery::{CoolDownLength, CoolDownTooShort};
 use doorman_core::relying_party::{RelyingParty, RelyingPartyError};
 use doorman_core::session::{IdleTimeout, IdleTimeoutError, SessionExpiry, SessionExpiryError};
 use doorman_test_support::{CapturingEmailSender, lifetime, relying_party, request_context};
@@ -164,25 +163,6 @@ fn an_idle_timeout_must_not_outlast_the_session_lifetime() {
             "{idle_timeout:?}"
         );
     }
-}
-
-#[test]
-fn a_recovery_cool_down_lasts_at_least_the_floor_unless_the_host_names_the_danger() {
-    let below = CoolDownLength::MIN - Duration::from_secs(1);
-    assert_eq!(
-        CoolDownLength::new(lifetime(below)),
-        Err(CoolDownTooShort(below))
-    );
-    assert_eq!(
-        CoolDownLength::danger_below_floor(lifetime(below))
-            .get()
-            .get(),
-        below
-    );
-    assert_eq!(
-        CoolDownLength::new(lifetime(CoolDownLength::MIN)).map(|length| length.get().get()),
-        Ok(CoolDownLength::MIN)
-    );
 }
 
 #[test]

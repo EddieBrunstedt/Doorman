@@ -19,7 +19,6 @@ use crate::error::{Error, Result};
 use crate::lifetime::Lifetime;
 use crate::passkey::PasskeyConfig;
 use crate::passkey_format;
-use crate::recovery_cool_down::RecoveryCoolDown;
 use crate::redeem::Redeemer;
 use crate::session::{ResolvedSession, SessionContext};
 use crate::session_records::LiveSession;
@@ -33,7 +32,6 @@ use crate::user_records::{OwnerRefusal, UserRecords};
 pub(crate) struct RedeemedRegistration {
     pub user: User,
     pub state: PasskeyRegistration,
-    pub cool_down: RecoveryCoolDown,
 }
 
 pub(crate) struct RedeemedSignupRegistration {
@@ -168,7 +166,6 @@ impl PasskeyChallenges {
                 owner_email: Some(email.as_str().to_owned()),
                 created_at: now,
                 expires_at: self.lifetime.ends(now),
-                recovery_cool_down_until: None,
             })
             .await?;
         Ok((token, ccr))
@@ -180,7 +177,6 @@ impl PasskeyChallenges {
         purpose: RegistrationPurpose,
         session_id: Option<SessionId>,
         owner_email: Option<String>,
-        cool_down: RecoveryCoolDown,
     ) -> Result<std::result::Result<(String, CreationChallengeResponse), OwnerRefusal>> {
         let user_id = user.id;
         if let Some(max) = self.max_pending_registrations {
@@ -232,7 +228,6 @@ impl PasskeyChallenges {
                 owner_email,
                 created_at: now,
                 expires_at: self.lifetime.ends(now),
-                recovery_cool_down_until: cool_down.until(),
             })
             .await?;
         let confirmed = self
@@ -313,7 +308,7 @@ impl PasskeyChallenges {
             .challenges
             .take_registration(&hash_token(challenge_id))
             .await?;
-        let (user, (started_by, state, cool_down)) = self
+        let (user, (started_by, state)) = self
             .redeemer
             .check_owned(
                 taken,
@@ -321,11 +316,7 @@ impl PasskeyChallenges {
                 |stored| {
                     let RegistrationChallengeState { session_id, state } =
                         decode_state(&stored.state)?;
-                    Ok((
-                        session_id,
-                        state,
-                        RecoveryCoolDown::of_registration(&stored),
-                    ))
+                    Ok((session_id, state))
                 },
                 actor,
             )
@@ -341,11 +332,7 @@ impl PasskeyChallenges {
                 )
                 .await);
         }
-        Ok(RedeemedRegistration {
-            user,
-            state,
-            cool_down,
-        })
+        Ok(RedeemedRegistration { user, state })
     }
 
     // For a refusal that comes once the registration is redeemed, so it is audited as the
@@ -412,11 +399,7 @@ impl PasskeyChallenges {
             tracing::warn!(outcome = "no_passkeys", "reauth refused");
             return Err(Error::PasskeyNotFound);
         }
-        // webauthn-rs accepts a proof only from a passkey the challenge names, so leaving one out
-        // refuses it. A passkey's cool-down is fixed when it is registered, so one left in can't
-        // enter cool-down before the proof comes back.
-        RecoveryCoolDown::refuse_reauthentication(stored, self.clock.now())
-            .inspect_err(|_| tracing::info!(outcome = "recovery_cool_down", "reauth refused"))
+        Ok(stored)
     }
 
     pub(crate) async fn issue_reauth(

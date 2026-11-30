@@ -57,9 +57,6 @@ pub enum Error {
     #[error("rate limit exceeded; retry after {} ms", retry_after.as_millis())]
     RateLimited { retry_after: Duration },
 
-    #[error("the action is refused because the session is in its recovery cool-down")]
-    RecoveryCoolDownActive,
-
     #[error("the action requires a fresh passkey re-authentication")]
     ReauthRequired,
 

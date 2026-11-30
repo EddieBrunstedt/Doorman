@@ -136,7 +136,6 @@ mod tests {
             expires_at,
             ip: "192.0.2.1".parse().expect("ip"),
             user_agent: None,
-            recovery_cool_down_until: None,
         };
         stores
             .sessions
@@ -183,7 +182,6 @@ mod tests {
             owner_email: None,
             created_at: now - jiff::SignedDuration::from_hours(2),
             expires_at,
-            recovery_cool_down_until: None,
         };
         stores
             .passkey_challenges

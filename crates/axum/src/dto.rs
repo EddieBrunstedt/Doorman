@@ -276,7 +276,6 @@ mod tests {
             expires_at: now,
             ip: "192.0.2.1".parse().expect("client IP"),
             user_agent: ua.map(ToOwned::to_owned),
-            recovery_cool_down_until: None,
         }
     }
 

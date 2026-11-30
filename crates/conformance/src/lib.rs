@@ -30,7 +30,7 @@ use crate::passkey_challenges::{
 };
 use crate::passkeys::{
     passkey_field_changes_compose, passkey_writes_refuse_missing_passkey,
-    passkeys_bulk_delete_for_user, passkeys_cool_down_round_trip,
+    passkeys_bulk_delete_for_user, passkeys_round_trip,
 };
 use crate::runner::{Check, checks};
 use crate::sessions::{
@@ -63,7 +63,7 @@ const RECORD_CHECKS: &[Check<RecordStores>] = checks![
     records_hold_values_at_core_limits,
     users_field_changes_compose,
     users_setters_refuse_missing_user,
-    passkeys_cool_down_round_trip,
+    passkeys_round_trip,
     passkey_field_changes_compose,
     passkey_writes_refuse_missing_passkey,
     passkeys_bulk_delete_for_user,
