@@ -414,7 +414,6 @@ enum ActingRequest {
     LogOut,
     RevokeAnotherSession,
     RevokeOtherSessions,
-    LogOutEverywhere,
     DeleteUser,
     RemovePasskeyWithProof,
     SpendAnotherSessionsProof,
@@ -424,11 +423,10 @@ enum ActingRequest {
 }
 
 impl ActingRequest {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 9] = [
         Self::LogOut,
         Self::RevokeAnotherSession,
         Self::RevokeOtherSessions,
-        Self::LogOutEverywhere,
         Self::DeleteUser,
         Self::RemovePasskeyWithProof,
         Self::SpendAnotherSessionsProof,
@@ -484,9 +482,6 @@ async fn every_event_a_session_causes_names_it_and_the_request_not_the_login() {
                     .await
                     .map(drop)
             }
-            ActingRequest::LogOutEverywhere => perform(DestructiveAction::LogOutEverywhere, None)
-                .await
-                .map(drop),
             ActingRequest::DeleteUser => {
                 perform(DestructiveAction::DeleteUser, None).await.map(drop)
             }
@@ -615,55 +610,11 @@ async fn a_login_past_the_session_cap_revokes_as_the_session_it_starts() {
     );
 }
 
-#[tokio::test]
-async fn log_out_everywhere_ends_every_session_of_the_user_only() {
-    let h = Harness::fresh();
-    let mut alice = logged_in_user(&h, "alice@example.com").await;
-    let other = alice.log_in_again(&h).await;
-    let bob = logged_in_user(&h, "bob@example.com").await;
-    let current = &alice.session.session;
-    let mail_before = h.email.sent().len();
-    let audited_before = h.audit.len();
-
-    h.session_manager
-        .perform(
-            current,
-            DestructiveAction::LogOutEverywhere,
-            None,
-            request_context(),
-        )
-        .await
-        .expect("log out everywhere");
-
-    assert!(!session_exists(&h, current.id).await);
-    assert!(!session_exists(&h, other.session.id).await);
-    assert!(
-        session_exists(&h, bob.session.session.id).await,
-        "another user is untouched"
-    );
-    assert_eq!(
-        kinds(&h.audit.events()[audited_before..]),
-        vec![
-            AuditEventKind::OtherSessionsRevoked {
-                user_id: alice.user.id,
-                revoked_count: 1,
-            },
-            AuditEventKind::LoggedOut {
-                user_id: alice.user.id,
-                session_id: current.id,
-            },
-        ],
-    );
-    let sent = &h.email.sent()[mail_before..];
-    assert_eq!(sent.len(), 1, "one bulk-revocation notice");
-    assert_eq!(sent[0].subject, "Security notice: other sessions revoked");
-}
-
 type ActionFor = fn(&LoggedInUser, &IssuedSession, &[u8]) -> DestructiveAction;
 
 #[tokio::test]
 async fn a_destructive_action_reports_whether_it_ended_the_acting_session() {
-    let cases: [(&str, ActionFor, CurrentSession); 7] = [
+    let cases: [(&str, ActionFor, CurrentSession); 6] = [
         (
             "delete user",
             |_, _, _| DestructiveAction::DeleteUser,
@@ -701,11 +652,6 @@ async fn a_destructive_action_reports_whether_it_ended_the_acting_session() {
             "revoke other sessions",
             |_, _, _| DestructiveAction::RevokeOtherSessions,
             CurrentSession::Kept,
-        ),
-        (
-            "log out everywhere",
-            |_, _, _| DestructiveAction::LogOutEverywhere,
-            CurrentSession::Ended,
         ),
     ];
     for (name, action, expected) in cases {

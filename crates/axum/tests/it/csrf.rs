@@ -38,7 +38,6 @@ async fn a_request_from_another_site_is_refused_on_every_route_that_changes_stat
         (Method::PATCH, "/auth/passkey/AAAA"),
         (Method::POST, "/auth/reauth/start"),
         (Method::POST, "/auth/logout"),
-        (Method::POST, "/auth/logout-all"),
         (Method::DELETE, "/auth/sessions"),
         (
             Method::DELETE,

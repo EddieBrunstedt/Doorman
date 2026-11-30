@@ -15,14 +15,13 @@ use crate::common::{
     Harness, authenticator, kinds, logged_in_user, make_user, register_passkey, session_for,
 };
 
-fn every_action(other_session: SessionId, spare_passkey: &[u8]) -> [DestructiveAction; 6] {
+fn every_action(other_session: SessionId, spare_passkey: &[u8]) -> [DestructiveAction; 5] {
     let listed = |action: DestructiveAction| match action {
         DestructiveAction::DeleteUser
         | DestructiveAction::RequestEmailChange { .. }
         | DestructiveAction::RemovePasskey { .. }
         | DestructiveAction::RevokeAnotherSession { .. }
-        | DestructiveAction::RevokeOtherSessions
-        | DestructiveAction::LogOutEverywhere => action,
+        | DestructiveAction::RevokeOtherSessions => action,
     };
     [
         DestructiveAction::DeleteUser,
@@ -34,7 +33,6 @@ fn every_action(other_session: SessionId, spare_passkey: &[u8]) -> [DestructiveA
         },
         DestructiveAction::RevokeAnotherSession { id: other_session },
         DestructiveAction::RevokeOtherSessions,
-        DestructiveAction::LogOutEverywhere,
     ]
     .map(listed)
 }
@@ -82,7 +80,7 @@ async fn fresh_proof(
 #[tokio::test]
 async fn every_destructive_action_needs_a_proof_only_when_the_policy_asks() {
     for gated in [false, true] {
-        for index in 0..6 {
+        for index in 0..5 {
             let h = if gated {
                 gated_harness()
             } else {

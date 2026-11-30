@@ -21,7 +21,6 @@ async fn every_session_route_refuses_a_request_without_a_session() {
     let some_id = "00000000-0000-4000-8000-000000000000";
     let routes = [
         (Method::POST, "/auth/logout".to_owned()),
-        (Method::POST, "/auth/logout-all".to_owned()),
         (Method::GET, "/auth/sessions".to_owned()),
         (Method::DELETE, "/auth/sessions".to_owned()),
         (Method::DELETE, format!("/auth/sessions/{some_id}")),
@@ -94,7 +93,6 @@ enum Gated {
     RemovePasskey,
     RevokeAnotherSession,
     RevokeOtherSessions,
-    LogOutEverywhere,
     RequestEmailChange,
 }
 
@@ -106,7 +104,6 @@ async fn gated_routes_require_and_accept_a_reauthentication() {
         Gated::RemovePasskey,
         Gated::RevokeAnotherSession,
         Gated::RevokeOtherSessions,
-        Gated::LogOutEverywhere,
         Gated::RequestEmailChange,
     ] {
         let app = TestApp::with(
@@ -143,7 +140,6 @@ async fn gated_routes_require_and_accept_a_reauthentication() {
                 format!("/auth/sessions/{}", other.session.id),
             ),
             Gated::RevokeOtherSessions => (Method::DELETE, "/auth/sessions".to_owned()),
-            Gated::LogOutEverywhere => (Method::POST, "/auth/logout-all".to_owned()),
             Gated::RequestEmailChange => (Method::POST, "/auth/user/email".to_owned()),
         };
         let body = |proof: Option<Reauthentication>| {

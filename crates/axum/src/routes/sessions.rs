@@ -16,7 +16,6 @@ use crate::state::AuthState;
 pub(crate) fn routes() -> Router<AuthState> {
     Router::new()
         .route("/logout", post(logout))
-        .route("/logout-all", post(logout_all))
         .route("/sessions", get(list).delete(remove_others))
         .route("/sessions/{id}", delete(remove))
 }
@@ -28,18 +27,6 @@ async fn logout(
 ) -> Result<Response, ErrorResponse> {
     state.core.sessions.log_out(&auth.session, context).await?;
     no_content(&state, &auth, CurrentSession::Ended)
-}
-
-async fn logout_all(
-    State(state): State<AuthState>,
-    auth: AuthSession,
-    RequestContext(context): RequestContext,
-    body: Option<Json<DestructiveActionRequest>>,
-) -> Result<Response, ErrorResponse> {
-    let reauth = body.and_then(|Json(b)| b.reauthentication);
-    let action = DestructiveAction::LogOutEverywhere;
-    let current = perform(&state, &auth, action, reauth, context).await?;
-    no_content(&state, &auth, current)
 }
 
 async fn list(

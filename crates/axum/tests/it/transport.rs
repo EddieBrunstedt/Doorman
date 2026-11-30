@@ -290,7 +290,6 @@ async fn without_dpop_sessions_the_authorization_and_dpop_headers_are_left_to_th
 async fn ending_a_dpop_session_sets_no_cookie() {
     for (method, path) in [
         (Method::POST, "/auth/logout"),
-        (Method::POST, "/auth/logout-all"),
         (Method::DELETE, "/auth/user"),
         (Method::DELETE, "/auth/sessions/{current}"),
     ] {

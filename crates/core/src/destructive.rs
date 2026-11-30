@@ -15,7 +15,6 @@ pub enum DestructiveAction {
     RemovePasskey { credential_id: Vec<u8> },
     RevokeAnotherSession { id: SessionId },
     RevokeOtherSessions,
-    LogOutEverywhere,
 }
 
 impl DestructiveAction {
@@ -25,7 +24,7 @@ impl DestructiveAction {
             Self::RequestEmailChange { .. } => ReauthAction::RequestEmailChange,
             Self::RemovePasskey { .. } => ReauthAction::RemovePasskey,
             Self::RevokeAnotherSession { .. } => ReauthAction::RevokeAnotherSession,
-            Self::RevokeOtherSessions | Self::LogOutEverywhere => ReauthAction::RevokeOtherSessions,
+            Self::RevokeOtherSessions => ReauthAction::RevokeOtherSessions,
         }
     }
 }
@@ -109,18 +108,7 @@ impl DestructiveActions {
                 self.revoke_others(&cleared).await?;
                 Ok(CurrentSession::Kept)
             }
-            DestructiveAction::LogOutEverywhere => {
-                self.log_out_everywhere(cleared).await?;
-                Ok(CurrentSession::Ended)
-            }
         }
-    }
-
-    async fn log_out_everywhere(&self, cleared: Cleared) -> Result<()> {
-        self.revoke_others(&cleared).await?;
-        self.records
-            .log_out(cleared.session(), cleared.actor())
-            .await
     }
 
     async fn revoke_another(&self, cleared: Cleared, target: SessionId) -> Result<()> {

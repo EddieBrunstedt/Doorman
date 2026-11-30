@@ -583,7 +583,6 @@ async fn registration_challenge_outliving_its_user_is_refused() {
 enum SessionEnd {
     RevokeAnotherSession,
     RevokeOtherSessions,
-    LogOutEverywhere,
     LogOut,
     RemovePasskey,
     OperatorRevokeSession,
@@ -596,7 +595,6 @@ async fn ending_a_session_cancels_the_email_change_it_asked_for() {
     let cases = [
         SessionEnd::RevokeAnotherSession,
         SessionEnd::RevokeOtherSessions,
-        SessionEnd::LogOutEverywhere,
         SessionEnd::LogOut,
         SessionEnd::RemovePasskey,
         SessionEnd::OperatorRevokeSession,
@@ -651,17 +649,6 @@ async fn ending_a_session_cancels_the_email_change_it_asked_for() {
                     )
                     .await
                     .expect("revoke other sessions");
-            }
-            SessionEnd::LogOutEverywhere => {
-                h.session_manager
-                    .perform(
-                        &own,
-                        DestructiveAction::LogOutEverywhere,
-                        None,
-                        request_context(),
-                    )
-                    .await
-                    .expect("log out everywhere");
             }
             SessionEnd::LogOut => {
                 h.session_manager

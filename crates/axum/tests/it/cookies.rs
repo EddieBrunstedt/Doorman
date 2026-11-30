@@ -60,7 +60,6 @@ fn always_sliding_app() -> TestApp {
 async fn ending_a_session_clears_its_cookie() {
     for (method, path) in [
         (Method::POST, "/auth/logout"),
-        (Method::POST, "/auth/logout-all"),
         (Method::DELETE, "/auth/user"),
         (Method::DELETE, "/auth/sessions/{current}"),
         (Method::DELETE, "/auth/passkey/{passkey}"),
