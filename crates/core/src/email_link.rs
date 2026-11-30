@@ -292,7 +292,7 @@ impl EmailLinks {
 
 fn signup_email(link: EmailLink) -> Result<EmailAddress> {
     match link.kind {
-        EmailLinkKind::Signup { email } => EmailAddress::parse(&email),
+        EmailLinkKind::Signup { email } => Ok(EmailAddress::parse(&email)?),
         _ => Err(Error::Internal(
             "signup link carries non-signup payload".to_string(),
         )),

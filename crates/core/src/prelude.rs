@@ -13,7 +13,9 @@ pub use crate::dpop::{
 #[cfg(feature = "file-email")]
 pub use crate::email::FileEmailSender;
 pub use crate::email::{
-    DefaultEmailTemplates, Email, EmailContent, EmailSender, EmailTemplates, TerminalEmailSender,
+    DefaultEmailTemplates, Email, EmailAddress, EmailAddressError, EmailContent, EmailSender,
+    EmailTemplates, MAX_EMAIL_ADDRESS_LEN, MAX_EMAIL_DOMAIN_LABEL_LEN, MAX_EMAIL_LOCAL_PART_LEN,
+    TerminalEmailSender,
 };
 pub use crate::email_link::{LinkTemplate, LinkTemplateError, LinkTemplates, TOKEN_PLACEHOLDER};
 pub use crate::error::{Error, Result, StorageError, StorageErrorKind, StorageResult};

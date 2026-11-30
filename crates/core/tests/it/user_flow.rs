@@ -318,7 +318,7 @@ async fn an_email_change_request_does_not_say_whether_an_address_has_a_user() {
     h.drain().await;
     let taken_mail: Vec<_> = h.email.sent()[mail_before_taken..]
         .iter()
-        .map(|e| (e.to.clone(), e.subject.clone()))
+        .map(|e| (e.to.as_str().to_owned(), e.subject.clone()))
         .collect();
 
     assert_eq!(taken, CurrentSession::Kept);
@@ -350,7 +350,7 @@ async fn an_email_change_request_does_not_say_whether_an_address_has_a_user() {
 
     let free_mail: Vec<_> = h.email.sent()[mail_before_free..]
         .iter()
-        .map(|e| (e.to.clone(), e.subject.clone()))
+        .map(|e| (e.to.as_str().to_owned(), e.subject.clone()))
         .collect();
     assert_eq!(
         free_mail,

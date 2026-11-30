@@ -28,7 +28,7 @@ pub enum SignupDecision {
 pub trait SignupPolicy: Send + Sync {
     async fn evaluate(
         &self,
-        email: &str,
+        email: &EmailAddress,
         invite_token: Option<&str>,
         context: &SessionContext,
     ) -> Result<SignupDecision>;
@@ -41,7 +41,7 @@ pub struct OpenSignupPolicy;
 impl SignupPolicy for OpenSignupPolicy {
     async fn evaluate(
         &self,
-        _email: &str,
+        _email: &EmailAddress,
         _invite_token: Option<&str>,
         _context: &SessionContext,
     ) -> Result<SignupDecision> {
@@ -123,7 +123,7 @@ impl SignupManager {
         match self
             .config
             .policy
-            .evaluate(address.as_str(), invite_token, &context)
+            .evaluate(&address, invite_token, &context)
             .await?
         {
             SignupDecision::Allow => {}
@@ -192,8 +192,8 @@ impl SignupManager {
             .emit(&context, AuditEventKind::SignupRequested)
             .await;
         self.mailer
-            .send_unowned_best_effort(address.as_str(), "signup link", |templates| {
-                templates.signup_email(address.as_str(), &url)
+            .send_unowned_best_effort(&address, "signup link", |templates| {
+                templates.signup_email(&address, &url)
             })
             .await;
         tracing::info!(outcome = "sent", "signup email sent");

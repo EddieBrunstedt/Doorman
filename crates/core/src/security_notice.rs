@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use crate::email::{EmailContent, EmailTemplates, Mailer};
+use crate::email::{EmailAddress, EmailContent, EmailTemplates, Mailer};
 use crate::storage::{User, UserId, UserStore};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -44,8 +44,8 @@ impl NoticePolicy {
 pub(crate) enum SecurityNotice<'a> {
     RecoveryRequested,
     RecoveryCompleted,
-    EmailChangeRequested { new_email: &'a str },
-    EmailChangeCompleted { new_email: &'a str },
+    EmailChangeRequested { new_email: &'a EmailAddress },
+    EmailChangeCompleted { new_email: &'a EmailAddress },
     PasskeyRegistered { passkey_name: Option<&'a str> },
     PasskeyRemoved { passkey_name: Option<&'a str> },
     OtherSessionRevoked,

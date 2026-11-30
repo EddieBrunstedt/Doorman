@@ -369,3 +369,56 @@ async fn a_link_from_before_a_disable_is_refused_after_an_enable() {
         );
     }
 }
+
+#[tokio::test]
+async fn every_email_link_request_refuses_multi_recipient_addresses() {
+    let multi_recipient = [
+        "a@example.com, b@example.net, c@example.org",
+        "a@example.com; b@example.net",
+        "x@example.com> <y@example.net",
+        "Alice <alice@example.com>",
+    ];
+
+    for link in LINKS {
+        let h = Harness::fresh();
+        let owner = match link {
+            Link::Signup | Link::Recovery => None,
+            Link::EmailChange => Some(provision_user(&h, "alice@example.com").await),
+        };
+        let session = match owner.as_ref() {
+            Some(user) => Some(session_for(&h, user).await),
+            None => None,
+        };
+
+        for raw in multi_recipient {
+            let mail_before = h.email.sent().len();
+            let result = match link {
+                Link::Signup => h.signup.request_signup(raw, None, request_context()).await,
+                Link::Recovery => h.recovery.request_recovery(raw, request_context()).await,
+                Link::EmailChange => h
+                    .session_manager
+                    .perform(
+                        session.as_ref().expect("session"),
+                        DestructiveAction::RequestEmailChange {
+                            new_email: raw.into(),
+                        },
+                        None,
+                        request_context(),
+                    )
+                    .await
+                    .map(|_| ()),
+            };
+            h.drain().await;
+
+            assert!(
+                matches!(result, Err(Error::InvalidEmail)),
+                "{link:?} accepted `{raw}`: {result:?}"
+            );
+            assert_eq!(
+                h.email.sent().len(),
+                mail_before,
+                "{link:?} sent mail for `{raw}`"
+            );
+        }
+    }
+}

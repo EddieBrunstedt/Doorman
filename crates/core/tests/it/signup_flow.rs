@@ -7,7 +7,7 @@ use doorman_core::audit::{
 };
 use doorman_core::clock::Clock;
 use doorman_core::destructive::DestructiveAction;
-use doorman_core::email::{EmailContent, EmailTemplates};
+use doorman_core::email::{EmailAddress, EmailContent, EmailTemplates};
 use doorman_core::error::{Error, Result, StorageError};
 use doorman_core::memory::InMemoryRateLimiter;
 use doorman_core::rate_limit::{RateLimitPolicy, RateLimiter, RateLimiting, RateLimits};
@@ -439,7 +439,7 @@ async fn request_response_shape_is_identical_known_unknown_and_on_send_failure()
 struct BrandedEmails;
 
 impl EmailTemplates for BrandedEmails {
-    fn signup_email(&self, _email: &str, url: &str) -> EmailContent {
+    fn signup_email(&self, _email: &EmailAddress, url: &str) -> EmailContent {
         EmailContent {
             subject: "Acme signup".to_string(),
             body_text: format!("Open {url}"),
@@ -502,7 +502,7 @@ impl StubPolicy {
 impl SignupPolicy for StubPolicy {
     async fn evaluate(
         &self,
-        email: &str,
+        email: &EmailAddress,
         invite_token: Option<&str>,
         _context: &SessionContext,
     ) -> Result<SignupDecision> {
@@ -510,7 +510,7 @@ impl SignupPolicy for StubPolicy {
             .lock()
             .expect("policy calls lock")
             .push(StubCall {
-                email: email.to_owned(),
+                email: email.as_str().to_owned(),
                 invite_token: invite_token.map(ToOwned::to_owned),
             });
         match &self.outcome {

@@ -168,7 +168,7 @@ impl UserManager {
             .send(
                 &user,
                 SecurityNotice::EmailChangeRequested {
-                    new_email: address.as_str(),
+                    new_email: &address,
                 },
             )
             .await;
@@ -184,11 +184,9 @@ impl UserManager {
         self.mailer
             .send_to_best_effort(
                 user.id,
-                address.as_str(),
+                &address,
                 "email change confirmation",
-                |templates| {
-                    templates.email_change_confirmation_email(&user, address.as_str(), &url)
-                },
+                |templates| templates.email_change_confirmation_email(&user, &address, &url),
             )
             .await;
     }
@@ -220,7 +218,7 @@ impl UserManager {
             .send(
                 &previous_user,
                 SecurityNotice::EmailChangeCompleted {
-                    new_email: new_email.as_str(),
+                    new_email: &new_email,
                 },
             )
             .await;

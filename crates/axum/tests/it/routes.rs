@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use axum::http::StatusCode;
 use doorman_axum::dto::{PasskeyDto, SessionDto, SignupRequest, UserDto};
+use doorman_core::email::EmailAddress;
 use doorman_core::error::Result;
 use doorman_core::session::SessionContext;
 use doorman_core::signup::{SignupConfig, SignupDecision, SignupPolicy};
@@ -29,7 +30,7 @@ async fn signup_request_hands_the_invite_token_to_the_policy() {
     impl SignupPolicy for RecordingPolicy {
         async fn evaluate(
             &self,
-            _email: &str,
+            _email: &EmailAddress,
             invite_token: Option<&str>,
             _context: &SessionContext,
         ) -> Result<SignupDecision> {
