@@ -233,10 +233,6 @@ impl Step {
                         RateLimit::RecoveryRequestPerEmailDaily,
                         format!("recovery_request_per_email_daily:{email}"),
                     ),
-                    (
-                        RateLimit::RecoveryRequestGlobal,
-                        "recovery_request_global".to_owned(),
-                    ),
                 ]
             }
             Self::EmailChangeRequest => vec![
@@ -250,13 +246,6 @@ impl Step {
                 ),
             ],
         }
-    }
-}
-
-fn every_limit_on() -> RateLimits {
-    RateLimits {
-        recovery_request_global: Some(RateLimitPolicy::new(100, Duration::from_secs(60))),
-        ..RateLimits::default()
     }
 }
 
@@ -327,7 +316,7 @@ fn audits_a_rate_limit(audited: &[AuditEventKind]) -> bool {
 #[tokio::test]
 async fn every_step_charges_its_rate_limits_in_order() {
     for step in Step::ALL {
-        let outcome = take(step, Recording::default(), every_limit_on()).await;
+        let outcome = take(step, Recording::default(), RateLimits::default()).await;
 
         let keys: Vec<_> = outcome.charges.into_iter().map(|(_, key)| key).collect();
         assert_eq!(outcome.charged, keys, "{step:?}");
@@ -339,7 +328,7 @@ async fn every_step_charges_its_rate_limits_in_order() {
 async fn a_hit_rate_limit_refuses_the_step_audits_it_and_charges_nothing_after_it() {
     for step in Step::ALL {
         for hit in 0..step.charges(CLIENT_IP, "").len() {
-            let outcome = take(step, Recording::limiting(hit), every_limit_on()).await;
+            let outcome = take(step, Recording::limiting(hit), RateLimits::default()).await;
 
             let (limit, _) = &outcome.charges[hit];
             assert!(
@@ -393,7 +382,7 @@ async fn a_turned_off_rate_limit_is_never_charged() {
 #[tokio::test]
 async fn a_failing_limiter_refuses_the_step_without_auditing_a_rate_limit() {
     for step in Step::ALL {
-        let outcome = take(step, Recording::failing(), every_limit_on()).await;
+        let outcome = take(step, Recording::failing(), RateLimits::default()).await;
 
         assert!(
             matches!(outcome.result, Err(Error::Storage(_))),
@@ -420,7 +409,7 @@ async fn every_step_charges_ipv6_per_ip_limits_by_slash_64_while_auditing_the_fu
         let outcome = take_from(
             step,
             Recording::limiting(0),
-            every_limit_on(),
+            RateLimits::default(),
             SessionContext::new(full_ip, None),
             expected_network,
         )

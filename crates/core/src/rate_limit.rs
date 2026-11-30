@@ -28,7 +28,6 @@ pub enum RateLimit {
     RecoveryRequestPerEmailPerIp,
     RecoveryRequestPerEmailPerIpDaily,
     RecoveryRequestPerEmailDaily,
-    RecoveryRequestGlobal,
     EmailChangeRequestPerIp,
     EmailChangeRequestPerUser,
 }
@@ -46,7 +45,6 @@ impl RateLimit {
             Self::RecoveryRequestPerEmailPerIp => "recovery_request_per_email_per_ip",
             Self::RecoveryRequestPerEmailPerIpDaily => "recovery_request_per_email_per_ip_daily",
             Self::RecoveryRequestPerEmailDaily => "recovery_request_per_email_daily",
-            Self::RecoveryRequestGlobal => "recovery_request_global",
             Self::EmailChangeRequestPerIp => "email_change_request_per_ip",
             Self::EmailChangeRequestPerUser => "email_change_request_per_user",
         }
@@ -55,10 +53,6 @@ impl RateLimit {
     // No limit's name contains `:`, so a key can't belong to two limits.
     fn charging(self, value: &str) -> (Self, RateLimitKey) {
         (self, RateLimitKey(format!("{}:{value}", self.as_str())))
-    }
-
-    fn charging_everyone(self) -> (Self, RateLimitKey) {
-        (self, RateLimitKey(self.as_str().to_owned()))
     }
 }
 
@@ -74,7 +68,6 @@ pub struct RateLimits {
     pub recovery_request_per_email_per_ip: Option<RateLimitPolicy>,
     pub recovery_request_per_email_per_ip_daily: Option<RateLimitPolicy>,
     pub recovery_request_per_email_daily: Option<RateLimitPolicy>,
-    pub recovery_request_global: Option<RateLimitPolicy>,
     pub email_change_request_per_ip: Option<RateLimitPolicy>,
     pub email_change_request_per_user: Option<RateLimitPolicy>,
 }
@@ -92,7 +85,6 @@ impl RateLimits {
             recovery_request_per_email_per_ip: None,
             recovery_request_per_email_per_ip_daily: None,
             recovery_request_per_email_daily: None,
-            recovery_request_global: None,
             email_change_request_per_ip: None,
             email_change_request_per_user: None,
         }
@@ -112,7 +104,6 @@ impl RateLimits {
                 self.recovery_request_per_email_per_ip_daily
             }
             RateLimit::RecoveryRequestPerEmailDaily => self.recovery_request_per_email_daily,
-            RateLimit::RecoveryRequestGlobal => self.recovery_request_global,
             RateLimit::EmailChangeRequestPerIp => self.email_change_request_per_ip,
             RateLimit::EmailChangeRequestPerUser => self.email_change_request_per_user,
         }
@@ -137,7 +128,6 @@ impl Default for RateLimits {
             recovery_request_per_email_per_ip: Some(RateLimitPolicy::new(3, HOUR)),
             recovery_request_per_email_per_ip_daily: Some(RateLimitPolicy::new(4, DAY)),
             recovery_request_per_email_daily: Some(RateLimitPolicy::new(12, DAY)),
-            recovery_request_global: None,
             email_change_request_per_ip: Some(RateLimitPolicy::new(10, HOUR)),
             email_change_request_per_user: Some(RateLimitPolicy::new(5, HOUR)),
         }
@@ -260,7 +250,6 @@ impl Attempt<'_> {
                     RateLimit::RecoveryRequestPerEmailPerIp.charging(&email_and_ip),
                     RateLimit::RecoveryRequestPerEmailPerIpDaily.charging(&email_and_ip),
                     RateLimit::RecoveryRequestPerEmailDaily.charging(&email_hash),
-                    RateLimit::RecoveryRequestGlobal.charging_everyone(),
                 ]
             }
             Self::EmailChangeRequest { user_id } => vec![
