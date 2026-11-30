@@ -39,16 +39,11 @@ pub enum Error {
     #[error("passkey ceremony is invalid or has expired")]
     InvalidPasskeyChallenge,
 
+    #[error("passkey authentication failed")]
+    AuthenticationFailed,
+
     #[error("passkey is not registered")]
     PasskeyNotFound,
-
-    #[error("passkey does not belong to the expected user")]
-    PasskeyOwnershipMismatch,
-
-    #[error(
-        "passkey authentication rejected: signature counter regressed, indicating a possible cloned authenticator"
-    )]
-    PasskeyPossibleCompromise,
 
     #[error("passkey ceremony did not include user verification")]
     UserVerificationRequired,

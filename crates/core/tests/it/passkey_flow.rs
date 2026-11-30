@@ -4,7 +4,7 @@ use doorman_core::audit::{AuditEventKind, AuthFailureReason, RedemptionFailureRe
 use doorman_core::clock::Clock;
 use doorman_core::destructive::{CurrentSession, DestructiveAction};
 use doorman_core::error::Error;
-use doorman_core::passkey::{MAX_PASSKEY_NAME_LEN, PasskeyConfig};
+use doorman_core::passkey::{MAX_CREDENTIAL_ID_LEN, MAX_PASSKEY_NAME_LEN, PasskeyConfig};
 use doorman_core::session::{RequestTransport, SessionConfig, SessionContext, hash_token};
 use doorman_core::storage::{
     PasskeyChallengeStore, PasskeyStore, PasskeyUse, SessionStore, UserStatus, UserStore,
@@ -231,7 +231,7 @@ async fn authentication_without_user_handle_is_rejected() {
         )
         .await
         .expect_err("missing user handle must be rejected");
-    assert!(matches!(err, Error::PasskeyOwnershipMismatch));
+    assert!(matches!(err, Error::AuthenticationFailed));
     assert_eq!(session_count(&h, user.id).await, 0, "no session minted");
 
     let events = kinds(&h.audit.events());
@@ -485,7 +485,7 @@ async fn finish_authentication_rejects_unknown_passkey() {
         )
         .await
         .expect_err("missing passkey");
-    assert!(matches!(err, Error::PasskeyNotFound));
+    assert!(matches!(err, Error::AuthenticationFailed));
 }
 
 #[tokio::test]
@@ -514,7 +514,7 @@ async fn finish_authentication_rejects_mismatched_user_handle() {
         )
         .await
         .expect_err("ownership mismatch");
-    assert!(matches!(err, Error::PasskeyOwnershipMismatch));
+    assert!(matches!(err, Error::AuthenticationFailed));
     for id in [alice.id, bob.id] {
         assert_eq!(
             session_count(&h, id).await,
@@ -564,7 +564,7 @@ async fn finish_authentication_rejects_tampered_signature() {
         )
         .await
         .expect_err("tampered signature must be rejected");
-    assert!(matches!(err, Error::Webauthn(_)));
+    assert!(matches!(err, Error::AuthenticationFailed));
     assert_eq!(
         session_count(&h, user.id).await,
         0,
@@ -667,7 +667,7 @@ async fn finish_authentication_rejects_counter_regression_and_audits_it() {
         )
         .await
         .expect_err("counter regression must be rejected");
-    assert!(matches!(err, Error::PasskeyPossibleCompromise));
+    assert!(matches!(err, Error::AuthenticationFailed));
     assert_eq!(
         session_count(&h, user.id).await,
         0,
@@ -797,7 +797,7 @@ async fn finish_authentication_audits_unknown_passkey_failure() {
         )
         .await
         .expect_err("missing passkey");
-    assert!(matches!(err, Error::PasskeyNotFound));
+    assert!(matches!(err, Error::AuthenticationFailed));
 
     let events = kinds(&h.audit.events());
     assert!(events.iter().any(|k| matches!(
@@ -1055,7 +1055,7 @@ async fn remove_passkey_refuses_other_users_passkey_without_notice() {
         )
         .await
         .expect_err("ownership check");
-    assert!(matches!(err, Error::PasskeyOwnershipMismatch));
+    assert!(matches!(err, Error::PasskeyNotFound));
     assert_eq!(
         passkey_count(&h, alice.id).await,
         1,
@@ -1574,7 +1574,7 @@ async fn rename_passkey_refuses_other_users_passkey() {
         )
         .await
         .expect_err("ownership check");
-    assert!(matches!(err, Error::PasskeyOwnershipMismatch));
+    assert!(matches!(err, Error::PasskeyNotFound));
 
     let stored = h
         .passkeys
@@ -1943,4 +1943,209 @@ async fn login_and_email_change_report_the_users_passkey_count() {
         .await
         .expect("confirm email change");
     assert_eq!(confirmed.passkey_count, 2);
+}
+
+#[tokio::test]
+async fn login_finish_answers_alike_across_every_refused_assertion() {
+    use doorman_core::metrics::MetricEvent;
+
+    let h = Harness::fresh();
+    let mut victim = logged_in_user(&h, "alice@example.com").await;
+    let mut attacker = logged_in_user(&h, "mallory@example.com").await;
+    let victim_handle: Vec<u8> = victim.user.id.0.as_bytes().to_vec();
+
+    let finish = |challenge_id: String, assertion| {
+        let passkey = h.passkey.clone();
+        async move {
+            passkey
+                .finish_authentication(
+                    &challenge_id,
+                    &assertion,
+                    RequestTransport::Cookie,
+                    request_context(),
+                )
+                .await
+                .expect_err("refused login")
+        }
+    };
+
+    async fn attacker_assertion(
+        h: &Harness,
+        attacker: &mut crate::common::LoggedInUser,
+    ) -> (String, webauthn_rs_proto::PublicKeyCredential) {
+        let (challenge_id, options) = h
+            .passkey
+            .start_authentication(request_context())
+            .await
+            .expect("start login");
+        let assertion = attacker
+            .authenticator
+            .do_authentication(options, &attacker.credential_id);
+        (challenge_id, assertion)
+    }
+
+    // 1. Unregistered credential ID.
+    let (id, mut assertion) = attacker_assertion(&h, &mut attacker).await;
+    assertion.raw_id = vec![9u8; 32];
+    let unregistered = finish(id, assertion).await;
+
+    // 2. Out-of-range credential ID.
+    let (id, mut assertion) = attacker_assertion(&h, &mut attacker).await;
+    assertion.raw_id = vec![7u8; MAX_CREDENTIAL_ID_LEN + 1];
+    let out_of_range = finish(id, assertion).await;
+
+    // 3. Registered credential ID with another user's handle.
+    let (id, mut assertion) = attacker_assertion(&h, &mut attacker).await;
+    assertion.raw_id = victim.credential_id.clone();
+    let wrong_handle = finish(id, assertion).await;
+
+    // 4. Registered credential ID with no user handle.
+    let (id, mut assertion) = attacker_assertion(&h, &mut attacker).await;
+    assertion.raw_id = victim.credential_id.clone();
+    assertion.response.user_handle = None;
+    let missing_handle = finish(id, assertion).await;
+
+    // 5. Registered credential ID with matching user handle and wrong signature.
+    let (id, mut assertion) = attacker_assertion(&h, &mut attacker).await;
+    assertion.raw_id = victim.credential_id.clone();
+    assertion.response.user_handle = Some(victim_handle.clone());
+    let bad_signature = finish(id, assertion).await;
+
+    // 6. Registered credential ID with matching user handle and UV bit cleared.
+    let (id, mut assertion) = attacker_assertion(&h, &mut attacker).await;
+    assertion.raw_id = victim.credential_id.clone();
+    assertion.response.user_handle = Some(victim_handle);
+    assertion.response.authenticator_data[32] &= !0x04;
+    let unverified = finish(id, assertion).await;
+
+    // 7. Counter regression on the victim's own passkey.
+    let stored = h
+        .passkeys
+        .find_passkey_by_credential_id(&victim.credential_id)
+        .await
+        .expect("find passkey")
+        .expect("passkey persisted");
+    let mut blob: serde_json::Value =
+        serde_json::from_slice(&stored.passkey).expect("decode stored passkey");
+    blob["counter"] = serde_json::json!(1_000_000u32);
+    h.passkeys
+        .record_passkey_use(
+            &victim.credential_id,
+            PasskeyUse {
+                passkey: serde_json::to_vec(&blob).expect("encode passkey"),
+                backup_eligible: stored.backup_eligible,
+                backup_state: stored.backup_state,
+                used_at: h.clock.now(),
+            },
+        )
+        .await
+        .expect("bump counter");
+    let (id, options) = h
+        .passkey
+        .start_authentication(request_context())
+        .await
+        .expect("start login");
+    let assertion = victim
+        .authenticator
+        .do_authentication(options, &victim.credential_id);
+    let counter_regression = finish(id, assertion).await;
+
+    let baseline = unregistered.to_string();
+    for (label, err) in [
+        ("unregistered", unregistered),
+        ("out_of_range", out_of_range),
+        ("wrong_handle", wrong_handle),
+        ("missing_handle", missing_handle),
+        ("bad_signature", bad_signature),
+        ("unverified", unverified),
+        ("counter_regression", counter_regression),
+    ] {
+        assert!(
+            matches!(err, Error::AuthenticationFailed),
+            "{label}: expected AuthenticationFailed, got {err:?}",
+        );
+        assert_eq!(
+            err.to_string(),
+            baseline,
+            "{label}: refusal message differed from unregistered passkey",
+        );
+    }
+
+    // Audit events and metrics still keep the underlying failure reasons.
+    let events = kinds(&h.audit.events());
+    for reason in [
+        AuthFailureReason::UnknownPasskey,
+        AuthFailureReason::UserHandleMismatch,
+        AuthFailureReason::BadAssertion,
+        AuthFailureReason::CounterRegression,
+    ] {
+        assert!(
+            events.iter().any(|k| matches!(
+                k,
+                AuditEventKind::AuthenticationFailed { reason: got, .. } if *got == reason
+            )),
+            "audit log missing {reason:?}",
+        );
+        assert!(
+            h.metrics.count(MetricEvent::AuthFailed { reason }) > 0,
+            "metrics missing {reason:?}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn passkey_removal_and_renaming_answer_alike_for_missing_and_other_users_passkeys() {
+    let h = Harness::fresh();
+    let victim = logged_in_user(&h, "alice@example.com").await;
+    let attacker = logged_in_user(&h, "mallory@example.com").await;
+    let missing = vec![9u8; 32];
+
+    let remove = |credential_id: Vec<u8>| {
+        h.session_manager.perform(
+            &attacker.session.session,
+            DestructiveAction::RemovePasskey { credential_id },
+            None,
+            request_context(),
+        )
+    };
+    let remove_other = remove(victim.credential_id.clone())
+        .await
+        .expect_err("other user's passkey");
+    let remove_missing = remove(missing.clone()).await.expect_err("missing passkey");
+    assert!(matches!(remove_other, Error::PasskeyNotFound));
+    assert!(matches!(remove_missing, Error::PasskeyNotFound));
+    assert_eq!(remove_other.to_string(), remove_missing.to_string());
+
+    let rename_other = h
+        .session_manager
+        .rename_passkey(
+            &attacker.session.session,
+            &victim.credential_id,
+            Some("renamed".into()),
+            request_context(),
+        )
+        .await
+        .expect_err("other user's passkey");
+    let rename_missing = h
+        .session_manager
+        .rename_passkey(
+            &attacker.session.session,
+            &missing,
+            Some("renamed".into()),
+            request_context(),
+        )
+        .await
+        .expect_err("missing passkey");
+    assert!(matches!(rename_other, Error::PasskeyNotFound));
+    assert!(matches!(rename_missing, Error::PasskeyNotFound));
+    assert_eq!(rename_other.to_string(), rename_missing.to_string());
+
+    assert!(
+        h.passkeys
+            .find_passkey_by_credential_id(&victim.credential_id)
+            .await
+            .expect("find passkey")
+            .is_some(),
+        "victim's passkey stayed intact",
+    );
 }

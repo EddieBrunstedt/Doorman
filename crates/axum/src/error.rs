@@ -106,9 +106,8 @@ fn classify(err: &Error) -> (StatusCode, &'static str) {
         Error::EmailAlreadyInUse => (StatusCode::CONFLICT, "email_already_in_use"),
         Error::InvalidEmailLink => (StatusCode::BAD_REQUEST, "invalid_email_link"),
         Error::InvalidPasskeyChallenge => (StatusCode::BAD_REQUEST, "invalid_passkey_challenge"),
+        Error::AuthenticationFailed => (StatusCode::UNAUTHORIZED, "authentication_failed"),
         Error::PasskeyNotFound => (StatusCode::NOT_FOUND, "passkey_not_found"),
-        Error::PasskeyOwnershipMismatch => (StatusCode::FORBIDDEN, "passkey_ownership_mismatch"),
-        Error::PasskeyPossibleCompromise => (StatusCode::FORBIDDEN, "passkey_possible_compromise"),
         Error::UserVerificationRequired => (StatusCode::BAD_REQUEST, "user_verification_required"),
         Error::Webauthn(_) => (StatusCode::BAD_REQUEST, "webauthn_error"),
         Error::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
@@ -206,17 +205,12 @@ mod tests {
                 S::BAD_REQUEST,
                 "invalid_passkey_challenge",
             ),
+            (
+                Error::AuthenticationFailed,
+                S::UNAUTHORIZED,
+                "authentication_failed",
+            ),
             (Error::PasskeyNotFound, S::NOT_FOUND, "passkey_not_found"),
-            (
-                Error::PasskeyOwnershipMismatch,
-                S::FORBIDDEN,
-                "passkey_ownership_mismatch",
-            ),
-            (
-                Error::PasskeyPossibleCompromise,
-                S::FORBIDDEN,
-                "passkey_possible_compromise",
-            ),
             (
                 Error::UserVerificationRequired,
                 S::BAD_REQUEST,

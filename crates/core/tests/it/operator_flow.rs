@@ -328,8 +328,8 @@ async fn operator_remove_passkey_refuses_cross_user_passkey() {
         .await
         .expect_err("cross-user passkey must be refused");
     assert!(
-        matches!(err, Error::PasskeyOwnershipMismatch),
-        "expected PasskeyOwnershipMismatch, got {err:?}"
+        matches!(err, Error::PasskeyNotFound),
+        "expected PasskeyNotFound, got {err:?}"
     );
 
     assert!(

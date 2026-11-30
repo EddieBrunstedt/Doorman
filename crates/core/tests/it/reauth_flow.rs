@@ -630,10 +630,7 @@ async fn assertion_from_another_users_passkey_is_rejected() {
         )
         .await
         .expect_err("an assertion from another user's passkey must be rejected");
-    assert!(
-        matches!(err, Error::Webauthn(_) | Error::PasskeyOwnershipMismatch),
-        "got: {err:?}"
-    );
+    assert!(matches!(err, Error::AuthenticationFailed), "got: {err:?}");
     assert!(
         h.users
             .find_user_by_id(owner.id)
@@ -826,7 +823,7 @@ async fn a_passkey_in_recovery_cool_down_cannot_reauthenticate() {
     )
     .await;
     assert!(
-        matches!(refused, Err(Error::Webauthn(_))),
+        matches!(refused, Err(Error::AuthenticationFailed)),
         "a passkey in cool-down cleared a destructive action: {refused:?}"
     );
     assert!(

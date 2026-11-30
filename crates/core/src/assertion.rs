@@ -69,6 +69,8 @@ impl AssertionVerifier {
             }
             None => None,
         };
+        // Every assertion refusal answers with the same error so a caller cannot tell whether a
+        // credential ID is registered or which user handle it belongs to.
         let stored = match (stored, expected_user) {
             (Some(stored), None) if user_id_from_handle(response) == Some(stored.user_id) => stored,
             (Some(stored), Some(expected)) if stored.user_id == expected => stored,
@@ -76,21 +78,21 @@ impl AssertionVerifier {
                 return Ok(Err(refuse(
                     Some(stored.user_id),
                     AuthFailureReason::UserHandleMismatch,
-                    Error::PasskeyOwnershipMismatch,
+                    Error::AuthenticationFailed,
                 )));
             }
             (None, None) => {
                 return Ok(Err(refuse(
                     None,
                     AuthFailureReason::UnknownPasskey,
-                    Error::PasskeyNotFound,
+                    Error::AuthenticationFailed,
                 )));
             }
             (_, Some(expected)) => {
                 return Ok(Err(refuse(
                     Some(expected),
                     AuthFailureReason::OwnershipMismatch,
-                    Error::PasskeyOwnershipMismatch,
+                    Error::AuthenticationFailed,
                 )));
             }
         };
@@ -103,14 +105,15 @@ impl AssertionVerifier {
                 return Ok(Err(refuse(
                     Some(user_id),
                     AuthFailureReason::CounterRegression,
-                    Error::PasskeyPossibleCompromise,
+                    Error::AuthenticationFailed,
                 )));
             }
             Err(e) => {
+                tracing::debug!(error = %e, "passkey assertion verification failed");
                 return Ok(Err(refuse(
                     Some(user_id),
                     AuthFailureReason::BadAssertion,
-                    Error::Webauthn(e.to_string()),
+                    Error::AuthenticationFailed,
                 )));
             }
         };
@@ -118,20 +121,27 @@ impl AssertionVerifier {
             return Ok(Err(refuse(
                 Some(user_id),
                 AuthFailureReason::UserVerificationMissing,
-                Error::UserVerificationRequired,
+                Error::AuthenticationFailed,
             )));
         }
 
         let user = match self.records.find_active(user_id).await {
             Ok(user) => user,
-            Err(error) => {
-                let reason = match error {
-                    Error::UserNotFound => AuthFailureReason::UnknownPasskey,
-                    Error::UserDisabled => AuthFailureReason::UserDisabled,
-                    _ => return Err(error),
-                };
-                return Ok(Err(refuse(Some(user_id), reason, error)));
+            Err(Error::UserNotFound) => {
+                return Ok(Err(refuse(
+                    Some(user_id),
+                    AuthFailureReason::UnknownPasskey,
+                    Error::AuthenticationFailed,
+                )));
             }
+            Err(Error::UserDisabled) => {
+                return Ok(Err(refuse(
+                    Some(user_id),
+                    AuthFailureReason::UserDisabled,
+                    Error::UserDisabled,
+                )));
+            }
+            Err(error) => return Err(error),
         };
 
         passkey.update_credential(&result);

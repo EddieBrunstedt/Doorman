@@ -240,7 +240,7 @@ impl PasskeyManager {
         let _latency = AuthLatencyGuard::start(self.metrics.clone());
         let transport = self.records.check_transport(&transport)?;
         let Some(passkey) = CredentialId::parse(response.raw_id.as_ref()) else {
-            return Err(Error::PasskeyNotFound);
+            return Err(Error::AuthenticationFailed);
         };
 
         self.rate_limits
@@ -380,7 +380,7 @@ pub(crate) async fn find_owned_passkey(
             outcome = "ownership_mismatch",
             "passkey ownership check failed"
         );
-        return Err(Error::PasskeyOwnershipMismatch);
+        return Err(Error::PasskeyNotFound);
     }
     Ok(passkey)
 }

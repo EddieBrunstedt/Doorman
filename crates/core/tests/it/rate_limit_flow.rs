@@ -512,7 +512,7 @@ async fn login_finish_refuses_empty_or_oversized_credential_ids_without_charging
             )
             .await
             .expect_err("out-of-range credential ID refused");
-        assert!(matches!(err, Error::PasskeyNotFound), "{err:?}");
+        assert!(matches!(err, Error::AuthenticationFailed), "{err:?}");
     }
 
     assert!(
