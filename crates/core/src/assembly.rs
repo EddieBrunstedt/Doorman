@@ -14,7 +14,7 @@ use crate::purge::PurgeSummary;
 use crate::rate_limit::{RateLimitEnforcer, RateLimiting};
 use crate::reauth::{ReauthGate, ReauthPolicy};
 use crate::recovery::{RecoveryConfig, RecoveryManager};
-use crate::security_notice::{NoticePolicy, SecurityNotices};
+use crate::security_notice::SecurityNotices;
 use crate::session::{SessionConfig, SessionManager};
 use crate::session_records::SessionRecords;
 use crate::signup::{SignupConfig, SignupManager};
@@ -68,7 +68,6 @@ pub struct AuthCoreBuilder {
     signup: Option<SignupConfig>,
     recovery: Option<RecoveryConfig>,
     user: Option<UserConfig>,
-    notice_policy: Option<NoticePolicy>,
     background: Option<BackgroundConfig>,
 }
 
@@ -82,7 +81,6 @@ impl AuthCoreBuilder {
             signup: None,
             recovery: None,
             user: None,
-            notice_policy: None,
             background: None,
         }
     }
@@ -117,11 +115,6 @@ impl AuthCoreBuilder {
         self
     }
 
-    pub fn notice_policy(mut self, policy: NoticePolicy) -> Self {
-        self.notice_policy = Some(policy);
-        self
-    }
-
     pub fn background(mut self, config: BackgroundConfig) -> Self {
         self.background = Some(config);
         self
@@ -150,11 +143,7 @@ impl AuthCoreBuilder {
         let user_config = self.user.unwrap_or_default();
 
         let mailer = Mailer::new(email_sender, email_templates);
-        let notices = SecurityNotices::new(
-            mailer.clone(),
-            storage.records.users.clone(),
-            self.notice_policy.unwrap_or_default(),
-        );
+        let notices = SecurityNotices::new(mailer.clone(), storage.records.users.clone());
 
         let session_records = SessionRecords::new(
             storage.expiring.sessions.clone(),

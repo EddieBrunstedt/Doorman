@@ -22,7 +22,6 @@ use doorman_core::passkey::{PasskeyConfig, PasskeyManager};
 use doorman_core::rate_limit::RateLimiting;
 use doorman_core::reauth::ReauthPolicy;
 use doorman_core::recovery::RecoveryManager;
-use doorman_core::security_notice::NoticePolicy;
 use doorman_core::session::hash_token;
 use doorman_core::session::{
     IssuedSession, RequestTransport, ResolvedSession, SessionConfig, SessionContext, SessionExpiry,
@@ -563,7 +562,6 @@ pub struct HarnessBuilder {
     rate_limiting: RateLimiting,
     email_sender: Option<Arc<dyn EmailSender>>,
     email_templates: Arc<dyn EmailTemplates>,
-    notice_policy: NoticePolicy,
     reauth_policy: ReauthPolicy,
 }
 
@@ -579,7 +577,6 @@ impl HarnessBuilder {
             rate_limiting: RateLimiting::Disabled,
             email_sender: None,
             email_templates: Arc::new(DefaultEmailTemplates),
-            notice_policy: NoticePolicy::default(),
             reauth_policy: ReauthPolicy::disabled(),
         }
     }
@@ -591,11 +588,6 @@ impl HarnessBuilder {
 
     pub fn reauth_policy(mut self, policy: ReauthPolicy) -> Self {
         self.reauth_policy = policy;
-        self
-    }
-
-    pub fn notice_policy(mut self, policy: NoticePolicy) -> Self {
-        self.notice_policy = policy;
         self
     }
 
@@ -691,7 +683,6 @@ impl HarnessBuilder {
         .email_templates(self.email_templates)
         .session(self.session_config.clone())
         .signup(self.signup)
-        .notice_policy(self.notice_policy)
         .build();
 
         Harness {

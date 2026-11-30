@@ -8,7 +8,6 @@ use doorman_axum::{
 use doorman_core::assembly::AuthCore;
 use doorman_core::email::EmailSender;
 use doorman_core::memory::InMemoryStorage;
-use doorman_core::security_notice::{NoticePolicy, OperatorNotice};
 use doorman_test_support::{CapturingEmailSender, request_context};
 
 use crate::common::core_builder;
@@ -64,18 +63,14 @@ fn an_in_process_purge_schedule_outside_a_runtime_is_refused() {
 #[tokio::test]
 async fn service_drives_the_managers_the_core_assembled() {
     let email = Arc::new(CapturingEmailSender::new());
-    let policy = NoticePolicy::default().send(OperatorNotice::SessionsRevoked);
     let core = core_builder(
         InMemoryStorage::new().all_stores(),
         email.clone() as Arc<dyn EmailSender>,
     )
-    .notice_policy(policy.clone())
     .build();
     let auth = AuthService::builder(core, PurgeSchedule::external())
         .build()
         .expect("build");
-
-    assert_eq!(*auth.state().operator().notice_policy(), policy);
 
     auth.state()
         .signup()

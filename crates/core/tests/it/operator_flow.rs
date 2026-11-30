@@ -2,7 +2,6 @@ use doorman_core::Error;
 use doorman_core::audit::RecoveryFailureReason;
 use doorman_core::audit::{Actor, AuditEvent, AuditEventKind, OperatorActor, SecretKind};
 use doorman_core::destructive::DestructiveAction;
-use doorman_core::security_notice::{NoticePolicy, OperatorNotice};
 use doorman_core::session::hash_token;
 use doorman_core::storage::{
     PasskeyChallengeStore, PasskeyStore, SessionId, SessionStore, UserId, UserStatus, UserStore,
@@ -10,9 +9,9 @@ use doorman_core::storage::{
 use doorman_test_support::request_context;
 
 use crate::common::{
-    Harness, HarnessBuilder, RECOVERY_URL, assert_last_redemption_unknown, authenticator,
-    last_email_change_token, log_in, passkey_count, provision_user, register_passkey,
-    session_count, session_for, token_from_email,
+    Harness, RECOVERY_URL, assert_last_redemption_unknown, authenticator, last_email_change_token,
+    log_in, passkey_count, provision_user, register_passkey, session_count, session_for,
+    token_from_email,
 };
 
 async fn first_credential_id(h: &Harness, user_id: UserId) -> Vec<u8> {
@@ -58,18 +57,59 @@ enum OperatorAction {
     Enable,
 }
 
+const EVERY_OPERATOR_ACTION: [OperatorAction; 8] = [
+    OperatorAction::DeleteUser,
+    OperatorAction::RemovePasskey,
+    OperatorAction::RevokeSession,
+    OperatorAction::RevokeAllSessions,
+    OperatorAction::ListPasskeys,
+    OperatorAction::ListSessions,
+    OperatorAction::Disable,
+    OperatorAction::Enable,
+];
+
+async fn act(
+    h: &Harness,
+    action: OperatorAction,
+    user_id: UserId,
+    credential_id: &[u8],
+    session_id: SessionId,
+) -> Result<(), Error> {
+    match action {
+        OperatorAction::DeleteUser => h.operator.delete_user(user_id, operator()).await,
+        OperatorAction::RemovePasskey => {
+            h.operator
+                .remove_passkey(user_id, credential_id, operator())
+                .await
+        }
+        OperatorAction::RevokeSession => {
+            h.operator
+                .revoke_session(user_id, session_id, operator())
+                .await
+        }
+        OperatorAction::RevokeAllSessions => h
+            .operator
+            .revoke_all_sessions(user_id, operator())
+            .await
+            .map(drop),
+        OperatorAction::ListPasskeys => h
+            .operator
+            .list_passkeys(user_id, operator())
+            .await
+            .map(drop),
+        OperatorAction::ListSessions => h
+            .operator
+            .list_sessions(user_id, operator())
+            .await
+            .map(drop),
+        OperatorAction::Disable => h.operator.disable(user_id, operator()).await,
+        OperatorAction::Enable => h.operator.enable(user_id, operator()).await,
+    }
+}
+
 #[tokio::test]
 async fn every_operator_action_on_an_unknown_user_fails_and_touches_nothing() {
-    for action in [
-        OperatorAction::DeleteUser,
-        OperatorAction::RemovePasskey,
-        OperatorAction::RevokeSession,
-        OperatorAction::RevokeAllSessions,
-        OperatorAction::ListPasskeys,
-        OperatorAction::ListSessions,
-        OperatorAction::Disable,
-        OperatorAction::Enable,
-    ] {
+    for action in EVERY_OPERATOR_ACTION {
         let h = Harness::fresh();
         let bystander = provision_user(&h, "bystander@example.com").await;
         let credential_id = first_credential_id(&h, bystander.id).await;
@@ -77,36 +117,7 @@ async fn every_operator_action_on_an_unknown_user_fails_and_touches_nothing() {
         let audit_before = h.audit.events().len();
         let unknown = UserId::new();
 
-        let result = match action {
-            OperatorAction::DeleteUser => h.operator.delete_user(unknown, operator()).await,
-            OperatorAction::RemovePasskey => h
-                .operator
-                .remove_passkey(unknown, &credential_id, operator())
-                .await
-                .map(drop),
-            OperatorAction::RevokeSession => {
-                h.operator
-                    .revoke_session(unknown, session_id, operator())
-                    .await
-            }
-            OperatorAction::RevokeAllSessions => h
-                .operator
-                .revoke_all_sessions(unknown, operator())
-                .await
-                .map(drop),
-            OperatorAction::ListPasskeys => h
-                .operator
-                .list_passkeys(unknown, operator())
-                .await
-                .map(drop),
-            OperatorAction::ListSessions => h
-                .operator
-                .list_sessions(unknown, operator())
-                .await
-                .map(drop),
-            OperatorAction::Disable => h.operator.disable(unknown, operator()).await,
-            OperatorAction::Enable => h.operator.enable(unknown, operator()).await,
-        };
+        let result = act(&h, action, unknown, &credential_id, session_id).await;
 
         assert!(
             matches!(result, Err(Error::UserNotFound)),
@@ -119,6 +130,25 @@ async fn every_operator_action_on_an_unknown_user_fails_and_touches_nothing() {
         assert_eq!(session_count(&h, bystander.id).await, 1, "{action:?}");
         assert_eq!(passkey_count(&h, bystander.id).await, 1, "{action:?}");
         assert_eq!(h.audit.events().len(), audit_before, "{action:?}");
+    }
+}
+
+// The host owns the operator workflow, so it tells the user what its operators did.
+#[tokio::test]
+async fn no_operator_action_sends_a_security_notice() {
+    for action in EVERY_OPERATOR_ACTION {
+        let h = Harness::fresh();
+        let user = provision_user(&h, "owner@example.com").await;
+        let credential_id = first_credential_id(&h, user.id).await;
+        let session_id = only_session_id(&h, user.id).await;
+        let sent_before = h.email.sent().len();
+
+        act(&h, action, user.id, &credential_id, session_id)
+            .await
+            .unwrap_or_else(|err| panic!("{action:?}: {err:?}"));
+        h.drain().await;
+
+        assert_eq!(h.email.sent().len(), sent_before, "{action:?}");
     }
 }
 
@@ -220,7 +250,7 @@ async fn operator_delete_emits_user_deleted_with_operator_actor() {
 }
 
 #[tokio::test]
-async fn operator_remove_passkey_attributes_to_operator_and_sends_operator_copy() {
+async fn operator_remove_passkey_attributes_to_operator() {
     let h = Harness::fresh();
     let user = provision_user(&h, "owner@example.com").await;
     let credential_id = first_credential_id(&h, user.id).await;
@@ -265,20 +295,6 @@ async fn operator_remove_passkey_attributes_to_operator_and_sends_operator_copy(
         recorded.id(),
         "support-agent-7",
         "actor id recorded verbatim"
-    );
-
-    let notices = h.email.sent();
-    assert!(
-        notices
-            .iter()
-            .any(|e| e.subject == "Security notice: a passkey was removed by an operator"),
-        "operator-aware passkey-removed notice was sent",
-    );
-    assert!(
-        !notices
-            .iter()
-            .any(|e| e.subject == "Security notice: passkey removed"),
-        "the self-service passkey-removed copy must never fire on an operator action",
     );
 }
 
@@ -348,67 +364,6 @@ async fn operator_remove_passkey_refuses_cross_user_passkey() {
 }
 
 #[tokio::test]
-async fn operator_remove_passkey_suppresses_notice_when_policy_off() {
-    let h = HarnessBuilder::new()
-        .notice_policy(NoticePolicy::default().suppress(OperatorNotice::PasskeyRemoved))
-        .build();
-    let user = provision_user(&h, "owner@example.com").await;
-    let credential_id = first_credential_id(&h, user.id).await;
-
-    h.operator
-        .remove_passkey(user.id, &credential_id, operator())
-        .await
-        .expect("operator remove passkey");
-
-    assert_eq!(
-        passkey_count(&h, user.id).await,
-        0,
-        "the passkey was removed"
-    );
-    assert!(
-        h.audit.events().iter().any(|e| matches!(
-            e.kind,
-            AuditEventKind::PasskeyRemoved { user_id, .. } if user_id == user.id
-        )),
-        "the removal is still audited under Suppress",
-    );
-    assert!(
-        !h.email.sent().iter().any(|e| e
-            .subject
-            .starts_with("Security notice: a passkey was removed")),
-        "Suppress sends no passkey-removed notice",
-    );
-}
-
-#[tokio::test]
-async fn notice_policy_leaves_self_service_notices_alone() {
-    let h = HarnessBuilder::new()
-        .notice_policy(NoticePolicy::default().suppress(OperatorNotice::PasskeyRemoved))
-        .build();
-    let user = provision_user(&h, "owner@example.com").await;
-    let credential_id = first_credential_id(&h, user.id).await;
-    let session = session_for(&h, &user).await;
-
-    h.session_manager
-        .perform(
-            &session,
-            DestructiveAction::RemovePasskey { credential_id },
-            None,
-            request_context(),
-        )
-        .await
-        .expect("remove passkey");
-
-    assert!(
-        h.email
-            .sent()
-            .iter()
-            .any(|e| e.subject == "Security notice: passkey removed"),
-        "the user's own removal is still noticed",
-    );
-}
-
-#[tokio::test]
 async fn operator_revoke_session_attributes_to_operator() {
     let h = Harness::fresh();
     let user = provision_user(&h, "owner@example.com").await;
@@ -473,7 +428,7 @@ async fn operator_revoke_session_refuses_cross_user_session() {
 }
 
 #[tokio::test]
-async fn operator_revoke_all_clears_sessions_and_suppresses_notice_by_default() {
+async fn operator_revoke_all_clears_sessions() {
     let h = Harness::fresh();
     let user = provision_user(&h, "owner@example.com").await;
     assert_eq!(
@@ -489,36 +444,6 @@ async fn operator_revoke_all_clears_sessions_and_suppresses_notice_by_default() 
         .expect("operator revoke all");
     assert_eq!(count, 1, "the one active session was revoked");
     assert_eq!(session_count(&h, user.id).await, 0, "every session is gone");
-
-    assert!(
-        !h.email.sent().iter().any(|e| e
-            .subject
-            .starts_with("Security notice: you were logged out")),
-        "revoke-all sends no notice under the default Suppress policy",
-    );
-}
-
-#[tokio::test]
-async fn operator_revoke_all_sends_operator_notice_when_opted_in() {
-    let h = HarnessBuilder::new()
-        .notice_policy(NoticePolicy::default().send(OperatorNotice::SessionsRevoked))
-        .build();
-    let user = provision_user(&h, "owner@example.com").await;
-
-    let count = h
-        .operator
-        .revoke_all_sessions(user.id, operator())
-        .await
-        .expect("operator revoke all");
-    assert_eq!(count, 1);
-
-    assert!(
-        h.email
-            .sent()
-            .iter()
-            .any(|e| e.subject == "Security notice: you were logged out by an operator"),
-        "opting in sends the operator-aware revoke-all notice",
-    );
 }
 
 #[tokio::test]
@@ -704,45 +629,6 @@ async fn operator_disable_emits_status_and_revoke_audit_with_operator_actor() {
             AuditEventKind::OperatorRevokedAllSessions { user_id, .. } if user_id == user.id
         )),
         "the session sweep emits OperatorRevokedAllSessions",
-    );
-}
-
-#[tokio::test]
-async fn operator_disable_suppresses_notice_by_default() {
-    let h = Harness::fresh();
-    let user = provision_user(&h, "disabled@example.com").await;
-
-    h.operator
-        .disable(user.id, operator())
-        .await
-        .expect("operator disable");
-
-    assert!(
-        !h.email.sent().iter().any(|e| e
-            .subject
-            .starts_with("Security notice: your access was disabled")),
-        "disable sends no notice under the default Suppress policy",
-    );
-}
-
-#[tokio::test]
-async fn operator_disable_sends_operator_notice_when_opted_in() {
-    let h = HarnessBuilder::new()
-        .notice_policy(NoticePolicy::default().send(OperatorNotice::UserDisabled))
-        .build();
-    let user = provision_user(&h, "disabled@example.com").await;
-
-    h.operator
-        .disable(user.id, operator())
-        .await
-        .expect("operator disable");
-
-    assert!(
-        h.email
-            .sent()
-            .iter()
-            .any(|e| e.subject == "Security notice: your access was disabled by an operator"),
-        "opting in sends the operator-aware disabled notice",
     );
 }
 

@@ -327,13 +327,8 @@ impl PasskeyManager {
             .sessions
             .revoke_for_passkey(user_id, credential_id)
             .await?;
-        let passkey_name = passkey.name.as_deref();
-        let notice = match actor {
-            Actor::Session { .. } | Actor::Subject { .. } => {
-                SecurityNotice::PasskeyRemoved { passkey_name }
-            }
-            Actor::Operator(_) => SecurityNotice::OperatorRemovedPasskey { passkey_name },
-        };
+        // The host tells the user what its operators did.
+        let by_operator = matches!(actor, Actor::Operator(_));
         self.audit
             .emit(
                 actor,
@@ -343,7 +338,12 @@ impl PasskeyManager {
                 },
             )
             .await;
-        self.notices.send_to(user_id, notice).await;
+        if !by_operator {
+            let passkey_name = passkey.name.as_deref();
+            self.notices
+                .send_to(user_id, SecurityNotice::PasskeyRemoved { passkey_name })
+                .await;
+        }
         Ok(())
     }
 }

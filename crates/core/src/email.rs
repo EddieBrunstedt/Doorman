@@ -451,50 +451,6 @@ pub trait EmailTemplates: Send + Sync {
         }
     }
 
-    fn operator_passkey_removed_notice_email(
-        &self,
-        _user: &User,
-        passkey_name: Option<&str>,
-    ) -> EmailContent {
-        let detail = display_passkey_name(passkey_name)
-            .map(|name| format!("An operator removed the passkey named \"{name}\"."))
-            .unwrap_or_else(|| "An operator removed one of your passkeys.".to_string());
-
-        EmailContent {
-            subject: "Security notice: a passkey was removed by an operator".to_string(),
-            body_text: format!(
-                "Hello,\n\n\
-                 {detail} This was done by an operator, not from one of your sessions.\n\n\
-                 If you have questions about this change, contact support.\n"
-            ),
-            body_html: None,
-        }
-    }
-
-    fn operator_sessions_revoked_notice_email(&self, _user: &User) -> EmailContent {
-        EmailContent {
-            subject: "Security notice: you were logged out by an operator".to_string(),
-            body_text: "Hello,\n\n\
-                 An operator ended all of your active sessions. You will need to log in \
-                 again with one of your passkeys.\n\n\
-                 If you have questions about this change, contact support.\n"
-                .to_string(),
-            body_html: None,
-        }
-    }
-
-    fn operator_user_disabled_notice_email(&self, _user: &User) -> EmailContent {
-        EmailContent {
-            subject: "Security notice: your access was disabled by an operator".to_string(),
-            body_text: "Hello,\n\n\
-                 An operator disabled your access. Until an operator enables it again, you \
-                 cannot log in or recover access, and your active sessions have ended.\n\n\
-                 If you have questions about this change, contact support.\n"
-                .to_string(),
-            body_html: None,
-        }
-    }
-
     fn other_session_revoked_notice_email(&self, _user: &User) -> EmailContent {
         EmailContent {
             subject: "Security notice: session revoked".to_string(),

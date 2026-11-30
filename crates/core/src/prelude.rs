@@ -32,7 +32,6 @@ pub use crate::rate_limit::{
 pub use crate::reauth::{ReauthAction, ReauthPolicy, ReauthProof};
 pub use crate::recovery::{RecoveryConfig, RecoveryManager};
 pub use crate::relying_party::{RelyingParty, RelyingPartyBuilder, RelyingPartyError};
-pub use crate::security_notice::{NoticePolicy, OperatorNotice};
 pub use crate::session::{
     IdleTimeout, IdleTimeoutError, IssuedSession, RequestTransport, ResolvedSession, SessionConfig,
     SessionContext, SessionExpiry, SessionExpiryError, SessionManager,

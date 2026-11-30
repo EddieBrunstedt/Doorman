@@ -2,7 +2,6 @@ use crate::audit::{AuditDispatch, AuditEventKind, OperatorActor};
 use crate::context::CoreDeps;
 use crate::error::{Error, Result};
 use crate::passkey::PasskeyManager;
-use crate::security_notice::{NoticePolicy, SecurityNotice, SecurityNotices};
 use crate::session_records::SessionRecords;
 use crate::storage::{PasskeySummary, SessionId, SessionSummary, User, UserId};
 use crate::user_records::UserRecords;
@@ -12,7 +11,6 @@ pub struct OperatorManager {
     records: UserRecords,
     sessions: SessionRecords,
     passkey: PasskeyManager,
-    notices: SecurityNotices,
     audit: AuditDispatch,
 }
 
@@ -22,13 +20,8 @@ impl OperatorManager {
             records: UserRecords::new(deps),
             sessions: deps.sessions.clone(),
             passkey,
-            notices: deps.notices.clone(),
             audit: deps.audit.clone(),
         }
-    }
-
-    pub fn notice_policy(&self) -> &NoticePolicy {
-        self.notices.policy()
     }
 
     #[tracing::instrument(skip(self, actor), fields(target_user_id = %target_user_id))]
@@ -41,7 +34,7 @@ impl OperatorManager {
 
     #[tracing::instrument(skip(self, actor), fields(target_user_id = %target_user_id))]
     pub async fn disable(&self, target_user_id: UserId, actor: OperatorActor) -> Result<()> {
-        let user = self.resolve_subject(target_user_id).await?;
+        self.resolve_subject(target_user_id).await?;
 
         let revoked_count = self.records.disable(target_user_id).await?;
         self.audit
@@ -61,10 +54,6 @@ impl OperatorManager {
                     user_id: target_user_id,
                 },
             )
-            .await;
-
-        self.notices
-            .send(&user, SecurityNotice::OperatorDisabledUser)
             .await;
 
         Ok(())
@@ -121,7 +110,7 @@ impl OperatorManager {
         target_user_id: UserId,
         actor: OperatorActor,
     ) -> Result<u64> {
-        let user = self.resolve_subject(target_user_id).await?;
+        self.resolve_subject(target_user_id).await?;
 
         let count = self.sessions.revoke_all_for_user(target_user_id).await?;
 
@@ -134,12 +123,6 @@ impl OperatorManager {
                 },
             )
             .await;
-
-        if count > 0 {
-            self.notices
-                .send(&user, SecurityNotice::OperatorRevokedSessions)
-                .await;
-        }
 
         Ok(count)
     }
