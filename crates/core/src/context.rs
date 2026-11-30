@@ -4,7 +4,6 @@ use crate::audit::AuditDispatch;
 use crate::background::BackgroundTasks;
 use crate::clock::Clock;
 use crate::email::Mailer;
-use crate::metrics::{MetricSink, NoopMetricSink};
 use crate::rate_limit::RateLimitEnforcer;
 use crate::security_notice::SecurityNotices;
 use crate::session_records::SessionRecords;
@@ -18,7 +17,6 @@ pub(crate) struct CoreDeps {
     pub(crate) mailer: Mailer,
     pub(crate) notices: SecurityNotices,
     pub(crate) rate_limits: RateLimitEnforcer,
-    pub(crate) metrics: Arc<dyn MetricSink>,
     pub(crate) sessions: SessionRecords,
     pub(crate) users: Arc<dyn UserStore>,
     pub(crate) email_links: Arc<dyn EmailLinkStore>,
@@ -48,17 +46,11 @@ impl CoreDeps {
             mailer,
             notices,
             rate_limits,
-            metrics: Arc::new(NoopMetricSink),
             sessions,
             users: storage.records.users,
             email_links: storage.expiring.email_links,
             passkeys: storage.records.passkeys,
             passkey_challenges: storage.expiring.passkey_challenges,
         }
-    }
-
-    pub(crate) fn with_metrics(mut self, metrics: Arc<dyn MetricSink>) -> Self {
-        self.metrics = metrics;
-        self
     }
 }

@@ -1,7 +1,6 @@
 use std::fmt;
 use std::num::NonZeroU32;
 use std::sync::Arc;
-use std::time::Instant;
 
 use uuid::Uuid;
 use webauthn_rs::prelude::{
@@ -15,7 +14,6 @@ use crate::challenge::PasskeyChallenges;
 use crate::context::CoreDeps;
 use crate::error::{Error, Result};
 use crate::lifetime::Lifetime;
-use crate::metrics::{MetricEvent, MetricSink};
 use crate::passkey_registration::{
     PasskeyRegistrations, RegisteredPasskey, RegistrationFinish, RegistrationSource,
 };
@@ -136,7 +134,6 @@ pub struct PasskeyManager {
     audit: AuditDispatch,
     notices: SecurityNotices,
     rate_limits: RateLimitEnforcer,
-    metrics: Arc<dyn MetricSink>,
     config: PasskeyConfig,
 }
 
@@ -156,7 +153,6 @@ impl PasskeyManager {
             audit: deps.audit.clone(),
             notices: deps.notices.clone(),
             rate_limits: deps.rate_limits.clone(),
-            metrics: deps.metrics.clone(),
             config,
         }
     }
@@ -237,7 +233,6 @@ impl PasskeyManager {
         transport: RequestTransport,
         context: SessionContext,
     ) -> Result<AuthenticationOutcome> {
-        let _latency = AuthLatencyGuard::start(self.metrics.clone());
         let transport = self.records.check_transport(&transport)?;
         let Some(passkey) = CredentialId::parse(response.raw_id.as_ref()) else {
             return Err(Error::AuthenticationFailed);
@@ -253,9 +248,6 @@ impl PasskeyManager {
             match self.assertions.verify(pending, response).await? {
                 Ok(verified) => verified,
                 Err(refusal) => {
-                    self.metrics.record(MetricEvent::AuthFailed {
-                        reason: refusal.reason,
-                    });
                     self.audit
                         .emit(
                             &context,
@@ -276,7 +268,6 @@ impl PasskeyManager {
             .issue_session(&passkey, transport, context.clone())
             .await?;
         let passkey_count = self.records.count_passkeys(user_id).await?;
-        self.metrics.record(MetricEvent::LoginSucceeded);
         self.audit
             .emit(&context, AuditEventKind::LoginSucceeded { user_id })
             .await;
@@ -383,27 +374,6 @@ pub(crate) async fn find_owned_passkey(
         return Err(Error::PasskeyNotFound);
     }
     Ok(passkey)
-}
-
-struct AuthLatencyGuard {
-    metrics: Arc<dyn MetricSink>,
-    started: Instant,
-}
-
-impl AuthLatencyGuard {
-    fn start(metrics: Arc<dyn MetricSink>) -> Self {
-        Self {
-            metrics,
-            started: Instant::now(),
-        }
-    }
-}
-
-impl Drop for AuthLatencyGuard {
-    fn drop(&mut self) {
-        self.metrics
-            .record(MetricEvent::AuthLatency(self.started.elapsed()));
-    }
 }
 
 pub(crate) struct PasskeyMetadata {

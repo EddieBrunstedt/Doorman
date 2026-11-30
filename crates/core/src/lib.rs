@@ -23,7 +23,6 @@ pub mod encoding;
 pub mod error;
 pub mod lifetime;
 pub mod memory;
-pub mod metrics;
 pub mod operator;
 pub mod passkey;
 mod passkey_format;

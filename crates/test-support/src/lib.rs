@@ -13,7 +13,6 @@ use doorman_core::email::{Email, EmailSender};
 use doorman_core::email_link::TOKEN_PLACEHOLDER;
 use doorman_core::error::{EmailError, EmailResult};
 use doorman_core::lifetime::Lifetime;
-use doorman_core::metrics::{MetricEvent, MetricSink};
 use doorman_core::relying_party::RelyingParty;
 use doorman_core::session::SessionContext;
 
@@ -180,46 +179,5 @@ impl EmailSender for CapturingEmailSender {
         }
         sent.push(email);
         Ok(())
-    }
-}
-
-#[derive(Debug, Default)]
-pub struct CapturingMetrics {
-    events: Mutex<Vec<MetricEvent>>,
-}
-
-impl CapturingMetrics {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn events(&self) -> Vec<MetricEvent> {
-        self.events.lock().expect("metrics mutex poisoned").clone()
-    }
-
-    pub fn count(&self, event: MetricEvent) -> usize {
-        self.events
-            .lock()
-            .expect("metrics mutex poisoned")
-            .iter()
-            .filter(|e| **e == event)
-            .count()
-    }
-
-    pub fn has_latency(&self) -> bool {
-        self.events
-            .lock()
-            .expect("metrics mutex poisoned")
-            .iter()
-            .any(|e| matches!(e, MetricEvent::AuthLatency(_)))
-    }
-}
-
-impl MetricSink for CapturingMetrics {
-    fn record(&self, event: MetricEvent) {
-        self.events
-            .lock()
-            .expect("metrics mutex poisoned")
-            .push(event);
     }
 }

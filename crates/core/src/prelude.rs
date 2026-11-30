@@ -20,7 +20,6 @@ pub use crate::email::{
 pub use crate::email_link::{LinkTemplate, LinkTemplateError, LinkTemplates, TOKEN_PLACEHOLDER};
 pub use crate::error::{Error, Result, StorageError, StorageErrorKind, StorageResult};
 pub use crate::lifetime::{Lifetime, LifetimeError};
-pub use crate::metrics::{MetricEvent, MetricSink, NoopMetricSink};
 pub use crate::operator::OperatorManager;
 pub use crate::passkey::{
     AuthenticationOutcome, PasskeyConfig, PasskeyManager, RegistrationOutcome, StartedRegistration,

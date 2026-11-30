@@ -1713,97 +1713,6 @@ async fn expired_registrations_do_not_count_toward_the_pending_cap() {
 }
 
 #[tokio::test]
-async fn successful_login_records_login_and_latency_metrics() {
-    use doorman_core::metrics::MetricEvent;
-
-    let h = Harness::fresh();
-    let user = make_user(&h, "metrics@example.com").await;
-    let mut wa = authenticator();
-    let passkey = register_passkey(&h, user.id, &mut wa, None).await;
-
-    let (auth_id, rcr) = h
-        .passkey
-        .start_authentication(request_context())
-        .await
-        .expect("start auth");
-    let assertion = wa.do_authentication(rcr, &passkey.credential_id);
-    h.passkey
-        .finish_authentication(
-            &auth_id,
-            &assertion,
-            RequestTransport::Cookie,
-            request_context(),
-        )
-        .await
-        .expect("finish auth");
-
-    assert_eq!(
-        h.metrics.count(MetricEvent::LoginSucceeded),
-        1,
-        "one login recorded"
-    );
-    assert_eq!(
-        h.metrics.count(MetricEvent::AuthFailed {
-            reason: AuthFailureReason::BadAssertion,
-        }),
-        0,
-        "no failure recorded on the success path"
-    );
-    assert!(
-        h.metrics.has_latency(),
-        "auth ceremony latency recorded on success"
-    );
-}
-
-#[tokio::test]
-async fn failed_login_records_auth_failure_and_latency_metrics() {
-    use doorman_core::metrics::MetricEvent;
-
-    let h = Harness::fresh();
-    let user = make_user(&h, "gone@example.com").await;
-    let mut wa = authenticator();
-    let passkey = register_passkey(&h, user.id, &mut wa, None).await;
-
-    let (auth_id, rcr) = h
-        .passkey
-        .start_authentication(request_context())
-        .await
-        .expect("start auth");
-    let assertion = wa.do_authentication(rcr, &passkey.credential_id);
-    h.passkeys
-        .delete_passkey(&passkey.credential_id)
-        .await
-        .expect("delete passkey");
-
-    h.passkey
-        .finish_authentication(
-            &auth_id,
-            &assertion,
-            RequestTransport::Cookie,
-            request_context(),
-        )
-        .await
-        .expect_err("missing passkey");
-
-    assert_eq!(
-        h.metrics.count(MetricEvent::AuthFailed {
-            reason: AuthFailureReason::UnknownPasskey,
-        }),
-        1,
-        "the unknown-passkey rejection is counted"
-    );
-    assert_eq!(
-        h.metrics.count(MetricEvent::LoginSucceeded),
-        0,
-        "no login recorded on the failure path"
-    );
-    assert!(
-        h.metrics.has_latency(),
-        "auth ceremony latency recorded even on rejection"
-    );
-}
-
-#[tokio::test]
 async fn login_and_email_change_report_the_users_passkey_count() {
     let h = Harness::fresh();
     let user = make_user(&h, "alice@example.com").await;
@@ -1851,8 +1760,6 @@ async fn login_and_email_change_report_the_users_passkey_count() {
 
 #[tokio::test]
 async fn login_finish_answers_alike_across_every_refused_assertion() {
-    use doorman_core::metrics::MetricEvent;
-
     let h = Harness::fresh();
     let mut victim = logged_in_user(&h, "alice@example.com").await;
     let mut attacker = logged_in_user(&h, "mallory@example.com").await;
@@ -1975,7 +1882,7 @@ async fn login_finish_answers_alike_across_every_refused_assertion() {
         );
     }
 
-    // Audit events and metrics still keep the underlying failure reasons.
+    // The audit log still keeps the underlying failure reasons.
     let events = kinds(&h.audit.events());
     for reason in [
         AuthFailureReason::UnknownPasskey,
@@ -1989,10 +1896,6 @@ async fn login_finish_answers_alike_across_every_refused_assertion() {
                 AuditEventKind::AuthenticationFailed { reason: got, .. } if *got == reason
             )),
             "audit log missing {reason:?}",
-        );
-        assert!(
-            h.metrics.count(MetricEvent::AuthFailed { reason }) > 0,
-            "metrics missing {reason:?}",
         );
     }
 }

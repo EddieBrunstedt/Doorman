@@ -7,7 +7,6 @@ use crate::context::CoreDeps;
 use crate::destructive::DestructiveActions;
 use crate::email::{DefaultEmailTemplates, EmailSender, EmailTemplates, Mailer};
 use crate::email_link::LinkTemplates;
-use crate::metrics::{MetricSink, NoopMetricSink};
 use crate::operator::OperatorManager;
 use crate::passkey::{PasskeyConfig, PasskeyManager};
 use crate::passkey_registration::PasskeyRegistrations;
@@ -65,7 +64,6 @@ pub struct AuthCoreBuilder {
     required: AuthCoreRequired,
     clock: Option<Arc<dyn Clock>>,
     email_templates: Option<Arc<dyn EmailTemplates>>,
-    metrics: Option<Arc<dyn MetricSink>>,
     session_config: Option<SessionConfig>,
     signup: Option<SignupConfig>,
     recovery: Option<RecoveryConfig>,
@@ -80,7 +78,6 @@ impl AuthCoreBuilder {
             required,
             clock: None,
             email_templates: None,
-            metrics: None,
             session_config: None,
             signup: None,
             recovery: None,
@@ -97,11 +94,6 @@ impl AuthCoreBuilder {
 
     pub fn email_templates(mut self, templates: Arc<dyn EmailTemplates>) -> Self {
         self.email_templates = Some(templates);
-        self
-    }
-
-    pub fn metrics(mut self, metrics: Arc<dyn MetricSink>) -> Self {
-        self.metrics = Some(metrics);
         self
     }
 
@@ -148,9 +140,6 @@ impl AuthCoreBuilder {
         let clock: Arc<dyn Clock> = self.clock.unwrap_or_else(|| Arc::new(SystemClock));
         let audit = AuditDispatch::new(audit_sink, clock.clone());
         let rate_limits = RateLimitEnforcer::new(rate_limiting, audit.clone());
-        let metrics: Arc<dyn MetricSink> = self
-            .metrics
-            .unwrap_or_else(|| Arc::new(NoopMetricSink) as Arc<dyn MetricSink>);
         let session_config = self.session_config.unwrap_or_default();
 
         let email_templates: Arc<dyn EmailTemplates> = self
@@ -186,8 +175,7 @@ impl AuthCoreBuilder {
             rate_limits,
             session_records,
             storage,
-        )
-        .with_metrics(metrics);
+        );
 
         let gate = ReauthGate::new(&deps, &passkey_config, reauth_policy);
 

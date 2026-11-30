@@ -17,7 +17,6 @@ use doorman_core::memory::{
     InMemoryDpopProofStore, InMemoryEmailLinkStore, InMemoryPasskeyChallengeStore,
     InMemoryPasskeyStore, InMemorySessionStore, InMemoryUserStore,
 };
-use doorman_core::metrics::MetricSink;
 use doorman_core::operator::OperatorManager;
 use doorman_core::passkey::{PasskeyConfig, PasskeyManager};
 use doorman_core::rate_limit::RateLimiting;
@@ -39,8 +38,8 @@ use doorman_core::storage::{
 use doorman_core::user::UserManager;
 pub use doorman_test_support::token_from_email;
 use doorman_test_support::{
-    CLIENT_IP, CapturingEmailSender, CapturingMetrics, InMemoryAuditSink, MockClock, lifetime,
-    relying_party, request_context,
+    CLIENT_IP, CapturingEmailSender, InMemoryAuditSink, MockClock, lifetime, relying_party,
+    request_context,
 };
 pub use doorman_test_support::{
     ResidentAuthenticator, assert_discoverable_request_options,
@@ -512,7 +511,6 @@ pub struct Harness {
     pub audit: Arc<InMemoryAuditSink>,
     pub email: Arc<CapturingEmailSender>,
     pub clock: Arc<MockClock>,
-    pub metrics: Arc<CapturingMetrics>,
     session_config: SessionConfig,
 }
 
@@ -637,7 +635,6 @@ impl HarnessBuilder {
         let audit: Arc<InMemoryAuditSink> = Arc::new(InMemoryAuditSink::new());
         let email: Arc<CapturingEmailSender> = Arc::new(CapturingEmailSender::new());
         let clock: Arc<MockClock> = Arc::new(MockClock::new(ts(2026, 1, 1)));
-        let metrics: Arc<CapturingMetrics> = Arc::new(CapturingMetrics::new());
 
         let user_store = Arc::new(CountingUserStore {
             inner: users.clone(),
@@ -692,7 +689,6 @@ impl HarnessBuilder {
         })
         .clock(clock.clone() as Arc<dyn Clock>)
         .email_templates(self.email_templates)
-        .metrics(metrics.clone() as Arc<dyn MetricSink>)
         .session(self.session_config.clone())
         .signup(self.signup)
         .notice_policy(self.notice_policy)
@@ -720,7 +716,6 @@ impl HarnessBuilder {
             audit,
             email,
             clock,
-            metrics,
             session_config: self.session_config,
         }
     }
