@@ -78,7 +78,6 @@ pub struct PasskeyConfig {
     pub relying_party: RelyingParty,
     pub challenge_lifetime: Lifetime,
     pub max_passkeys_per_user: Option<NonZeroU32>,
-    pub max_pending_registrations_per_user: Option<NonZeroU32>,
 }
 
 impl PasskeyConfig {
@@ -89,7 +88,6 @@ impl PasskeyConfig {
             relying_party,
             challenge_lifetime: Self::DEFAULT_CHALLENGE_LIFETIME,
             max_passkeys_per_user: None,
-            max_pending_registrations_per_user: None,
         }
     }
 }

@@ -1,12 +1,10 @@
-use std::num::NonZeroU32;
-
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use doorman_core::audit::{AuditEventKind, RedemptionFailureReason, SecretKind};
 use doorman_core::clock::Clock;
 use doorman_core::encoding::hex;
 use doorman_core::error::Error;
-use doorman_core::passkey::{PasskeyConfig, RegistrationOutcome, StartedRegistration};
+use doorman_core::passkey::{RegistrationOutcome, StartedRegistration};
 use doorman_core::session::{RequestTransport, ResolvedSession};
 use doorman_core::storage::{
     PasskeyChallengeStore, PasskeyStore, SessionTransport, User, UserId, UserStatus, UserStore,
@@ -17,8 +15,7 @@ use webauthn_rs::prelude::{CreationChallengeResponse, RegisterPublicKeyCredentia
 
 use crate::common::{
     Harness, LOCK_OUTS, LockOut, RECOVERY_URL, SIGNUP_URL, authenticator, kinds, locked_out_during,
-    operator, passkey_config, passkey_count, provision_user, session_count, session_for,
-    token_from_email,
+    operator, passkey_count, provision_user, session_count, session_for, token_from_email,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -180,14 +177,8 @@ async fn an_email_link_registration_stores_the_passkey_and_starts_a_session() {
 }
 
 #[tokio::test]
-async fn redeeming_a_recovery_link_replaces_unfinished_registrations_rather_than_hitting_the_pending_cap()
- {
-    let h = Harness::builder()
-        .passkey_config(PasskeyConfig {
-            max_pending_registrations_per_user: NonZeroU32::new(1),
-            ..passkey_config()
-        })
-        .build();
+async fn redeeming_a_recovery_link_replaces_unfinished_registrations() {
+    let h = Harness::fresh();
     let (user, token) = Link::Recovery.issue(&h).await;
     let user = user.expect("recovery has a user");
     let session = session_for(&h, &user).await;
@@ -195,21 +186,9 @@ async fn redeeming_a_recovery_link_replaces_unfinished_registrations_rather_than
         .session_manager
         .start_passkey_registration(&session, None, request_context())
         .await
-        .expect("fill the cap");
-    let err = h
-        .session_manager
-        .start_passkey_registration(&session, None, request_context())
-        .await
-        .expect_err("the cap is full");
-    assert!(
-        matches!(err, Error::ResourceLimitExceeded { .. }),
-        "{err:?}"
-    );
+        .expect("start a registration before the redeem");
 
-    let started = Link::Recovery
-        .redeem(&h, &token)
-        .await
-        .expect("redeem starts a registration despite the full cap");
+    let started = Link::Recovery.redeem(&h, &token).await.expect("redeem");
 
     let err = h
         .session_manager
@@ -227,6 +206,82 @@ async fn redeeming_a_recovery_link_replaces_unfinished_registrations_rather_than
         .finish(&h, started)
         .await
         .expect("the link's registration finishes");
+}
+
+#[tokio::test]
+async fn adding_a_passkey_replaces_the_users_unfinished_addition() {
+    let h = Harness::fresh();
+    let user = provision_user(&h, "alice@example.com").await;
+    let bystander = provision_user(&h, "bob@example.com").await;
+    let session = session_for(&h, &user).await;
+    let bystander_session = session_for(&h, &bystander).await;
+    let (bystander_id, bystander_options) = h
+        .session_manager
+        .start_passkey_registration(&bystander_session, None, request_context())
+        .await
+        .expect("bystander starts");
+    let (abandoned_id, abandoned_options) = h
+        .session_manager
+        .start_passkey_registration(&session, None, request_context())
+        .await
+        .expect("first start");
+    let (retry_id, retry_options) = h
+        .session_manager
+        .start_passkey_registration(&session, None, request_context())
+        .await
+        .expect("a retry is never refused");
+
+    let err = h
+        .session_manager
+        .finish_passkey_registration(
+            &session,
+            &abandoned_id,
+            &authenticator().do_registration(abandoned_options),
+            None,
+            request_context(),
+        )
+        .await
+        .expect_err("the retry replaced the abandoned registration");
+    assert!(matches!(err, Error::InvalidPasskeyChallenge), "{err:?}");
+    h.session_manager
+        .finish_passkey_registration(
+            &session,
+            &retry_id,
+            &authenticator().do_registration(retry_options),
+            None,
+            request_context(),
+        )
+        .await
+        .expect("the retry finishes");
+    h.session_manager
+        .finish_passkey_registration(
+            &bystander_session,
+            &bystander_id,
+            &authenticator().do_registration(bystander_options),
+            None,
+            request_context(),
+        )
+        .await
+        .expect("another user's registration is untouched");
+}
+
+#[tokio::test]
+async fn adding_a_passkey_leaves_a_recovery_registration_alone() {
+    let h = Harness::fresh();
+    let (user, token) = Link::Recovery.issue(&h).await;
+    let user = user.expect("recovery has a user");
+    let started = Link::Recovery.redeem(&h, &token).await.expect("redeem");
+    let stolen = session_for(&h, &user).await;
+
+    h.session_manager
+        .start_passkey_registration(&stolen, None, request_context())
+        .await
+        .expect("a session starts an addition");
+
+    Link::Recovery
+        .finish(&h, started)
+        .await
+        .expect("the recovery registration still finishes");
 }
 
 #[tokio::test]

@@ -1567,12 +1567,7 @@ async fn start_registration_for_deleted_user_errors() {
 
 #[tokio::test]
 async fn start_registration_refuses_disabled_user() {
-    let h = Harness::builder()
-        .passkey_config(PasskeyConfig {
-            max_pending_registrations_per_user: NonZeroU32::new(1),
-            ..passkey_config()
-        })
-        .build();
+    let h = Harness::fresh();
     let user = make_user(&h, "disabled@example.com").await;
     let now = h.clock.now();
     h.users
@@ -1595,7 +1590,7 @@ async fn start_registration_refuses_disabled_user() {
     h.session_manager
         .start_passkey_registration(&session_for(&h, &user).await, None, request_context())
         .await
-        .expect("no ceremony started: the pending budget is untouched");
+        .expect("an enabled user can start again");
 }
 
 #[tokio::test]
@@ -1638,78 +1633,6 @@ async fn registration_is_rejected_once_passkey_cap_is_reached() {
         }
     ));
     assert_eq!(passkey_count(&h, user.id).await, 1, "no passkey was stored");
-}
-
-#[tokio::test]
-async fn start_registration_is_rejected_once_pending_challenge_cap_is_reached() {
-    let h = Harness::builder()
-        .passkey_config(PasskeyConfig {
-            max_pending_registrations_per_user: NonZeroU32::new(2),
-            ..passkey_config()
-        })
-        .build();
-    let user = make_user(&h, "pending@example.com").await;
-    let session = session_for(&h, &user).await;
-
-    let (first_id, first_options) = h
-        .session_manager
-        .start_passkey_registration(&session, None, request_context())
-        .await
-        .expect("first pending allowed");
-    h.session_manager
-        .start_passkey_registration(&session_for(&h, &user).await, None, request_context())
-        .await
-        .expect("second pending allowed");
-    let err = h
-        .session_manager
-        .start_passkey_registration(&session_for(&h, &user).await, None, request_context())
-        .await
-        .expect_err("third start rejected at the cap");
-    assert!(matches!(
-        err,
-        Error::ResourceLimitExceeded {
-            resource: "pending registrations",
-            limit: 2
-        }
-    ));
-
-    let response = authenticator().do_registration(first_options);
-    h.session_manager
-        .finish_passkey_registration(&session, &first_id, &response, None, request_context())
-        .await
-        .expect("finish the first ceremony");
-    h.session_manager
-        .start_passkey_registration(&session_for(&h, &user).await, None, request_context())
-        .await
-        .expect("no extra challenge was minted");
-
-    let other = make_user(&h, "pending-other@example.com").await;
-    h.session_manager
-        .start_passkey_registration(&session_for(&h, &other).await, None, request_context())
-        .await
-        .expect("a different user has its own budget");
-}
-
-#[tokio::test]
-async fn expired_registrations_do_not_count_toward_the_pending_cap() {
-    let h = Harness::builder()
-        .passkey_config(PasskeyConfig {
-            max_pending_registrations_per_user: NonZeroU32::new(1),
-            ..passkey_config()
-        })
-        .build();
-    let user = make_user(&h, "abandoned@example.com").await;
-
-    h.session_manager
-        .start_passkey_registration(&session_for(&h, &user).await, None, request_context())
-        .await
-        .expect("first pending allowed");
-    h.clock.advance(SignedDuration::from_secs(301));
-
-    h.session_manager
-        .start_passkey_registration(&session_for(&h, &user).await, None, request_context())
-        .await
-        .expect("the expired registration no longer holds the only slot");
 }
 
 #[tokio::test]

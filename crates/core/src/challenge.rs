@@ -1,4 +1,3 @@
-use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
@@ -49,7 +48,6 @@ pub(crate) struct PasskeyChallenges {
     redeemer: Redeemer,
     clock: Arc<dyn Clock>,
     lifetime: Lifetime,
-    max_pending_registrations: Option<NonZeroU32>,
 }
 
 // Every type stored as a passkey challenge's state. The tests pin each one's format, webauthn-rs's
@@ -94,7 +92,6 @@ impl PasskeyChallenges {
             redeemer: Redeemer::from_deps(deps),
             clock: deps.clock.clone(),
             lifetime: config.challenge_lifetime,
-            max_pending_registrations: config.max_pending_registrations_per_user,
         }
     }
 
@@ -179,22 +176,8 @@ impl PasskeyChallenges {
         owner_email: Option<String>,
     ) -> Result<std::result::Result<(String, CreationChallengeResponse), OwnerRefusal>> {
         let user_id = user.id;
-        if let Some(max) = self.max_pending_registrations {
-            let now = self.clock.now();
-            let pending = self
-                .challenges
-                .list_registrations_for_user(user_id)
-                .await?
-                .iter()
-                .filter(|registration| registration.expires_at > now)
-                .count();
-            if pending >= max.get() as usize {
-                tracing::warn!(%user_id, max = max.get(), "passkey registration rejected: too many pending challenges");
-                return Err(Error::ResourceLimitExceeded {
-                    resource: "pending registrations",
-                    limit: max.get(),
-                });
-            }
+        if purpose == RegistrationPurpose::AddPasskey {
+            self.discard_unfinished_additions(user_id).await?;
         }
 
         let display_name = user.email.as_str();
@@ -235,6 +218,20 @@ impl PasskeyChallenges {
             .confirm_written(user_id, self.discard_registration(&token_hash))
             .await?;
         Ok(confirmed.map(|_| (token, ccr)))
+    }
+
+    // The newest passkey addition replaces the user's unfinished ones, so an abandoned ceremony
+    // never blocks a retry. A recovery registration stays: a stolen session must not be able to
+    // cancel the recovery that takes the user back.
+    async fn discard_unfinished_additions(&self, user_id: UserId) -> Result<()> {
+        for pending in self.challenges.list_registrations_for_user(user_id).await? {
+            if pending.purpose == RegistrationPurpose::AddPasskey {
+                self.challenges
+                    .take_registration(&pending.token_hash)
+                    .await?;
+            }
+        }
+        Ok(())
     }
 
     async fn discard_registration(&self, token_hash: &TokenHash) {
