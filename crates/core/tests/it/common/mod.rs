@@ -31,10 +31,10 @@ use doorman_core::session::{
 };
 use doorman_core::signup::{SignupConfig, SignupManager};
 use doorman_core::storage::{
-    EmailLink, EmailLinkStore, ExpiringStores, PasskeyChallengeStore, PasskeyStore, PasskeyUse,
-    RecordStores, Session, SessionId, SessionStore, SessionTransport, Storage, StoredPasskey,
-    StoredPasskeyAuthentication, StoredPasskeyRegistration, TokenHash, User, UserId, UserStatus,
-    UserStore,
+    EmailLink, EmailLinkPurpose, EmailLinkStore, ExpiringStores, PasskeyChallengeStore,
+    PasskeyStore, PasskeyUse, RecordStores, Session, SessionId, SessionStore, SessionTransport,
+    Storage, StoredPasskey, StoredPasskeyAuthentication, StoredPasskeyRegistration, TokenHash,
+    User, UserId, UserStatus, UserStore,
 };
 use doorman_core::user::UserManager;
 pub use doorman_test_support::token_from_email;
@@ -365,17 +365,16 @@ impl EmailLinkStore for HeldEmailLinkStore {
         self.inner.put_link(link).await
     }
 
-    async fn replace_link(&self, link: EmailLink) -> StorageResult<()> {
-        self.write_hold.pass().await;
-        self.inner.replace_link(link).await
-    }
-
     async fn redeem_link(&self, hash: &TokenHash) -> StorageResult<Option<EmailLink>> {
         self.inner.redeem_link(hash).await
     }
 
-    async fn delete_links_for_user(&self, user_id: UserId) -> StorageResult<u64> {
-        self.inner.delete_links_for_user(user_id).await
+    async fn delete_links_for_user(
+        &self,
+        user_id: UserId,
+        purpose: Option<EmailLinkPurpose>,
+    ) -> StorageResult<u64> {
+        self.inner.delete_links_for_user(user_id, purpose).await
     }
 
     async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {

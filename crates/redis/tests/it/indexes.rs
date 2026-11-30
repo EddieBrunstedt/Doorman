@@ -27,14 +27,6 @@ async fn zrange(raw: &mut MultiplexedConnection, key: String) -> Vec<String> {
         .expect("ZRANGE")
 }
 
-async fn hgetall(raw: &mut MultiplexedConnection, key: String) -> Vec<(String, String)> {
-    redis::cmd("HGETALL")
-        .arg(key)
-        .query_async(raw)
-        .await
-        .expect("HGETALL")
-}
-
 async fn del(raw: &mut MultiplexedConnection, key: String) {
     let _: i64 = redis::cmd("DEL")
         .arg(key)
@@ -207,7 +199,7 @@ async fn run_a_vanished_row_is_skipped_and_its_lookup_dropped(backend: Backend) 
     );
 }
 
-async fn run_a_link_leaves_its_owners_links_when_replaced_or_redeemed(backend: Backend) {
+async fn run_a_link_leaves_its_owners_links_when_redeemed_or_deleted(backend: Backend) {
     let (_node, stores, mut raw, ns) = common::stores_with_raw(backend).await;
     let user = UserId::new();
     let owner_links = common::key(&ns, &format!("user:{}:email_links", user.0));
@@ -216,34 +208,53 @@ async fn run_a_link_leaves_its_owners_links_when_replaced_or_redeemed(backend: B
     for l in [&first, &second] {
         stores
             .email_links
-            .replace_link(l.clone())
+            .put_link(l.clone())
             .await
-            .expect("replace link");
+            .expect("put link");
     }
+    let first_id = hex(&first.token_hash.0);
     let second_id = hex(&second.token_hash.0);
+    let mut expected = vec![first_id.clone(), second_id.clone()];
+    expected.sort();
+    let mut indexed = zrange(&mut raw, owner_links.clone()).await;
+    indexed.sort();
+    assert_eq!(indexed, expected);
+    let mut deadlines = zrange(&mut raw, common::key(&ns, "deadline:email_links")).await;
+    deadlines.sort();
+    assert_eq!(deadlines, expected);
+
+    stores
+        .email_links
+        .redeem_link(&first.token_hash)
+        .await
+        .expect("redeem")
+        .expect("the first link was there");
     assert_eq!(
-        hgetall(&mut raw, owner_links.clone()).await,
-        [("recovery".to_owned(), second_id.clone())],
+        zrange(&mut raw, owner_links.clone()).await,
+        std::slice::from_ref(&second_id),
+        "the redeemed link left its owner's links while the other stayed",
     );
     assert_eq!(
         zrange(&mut raw, common::key(&ns, "deadline:email_links")).await,
         [second_id],
-        "the replaced link left the deadline index",
+        "the redeemed link left the deadline index",
     );
 
-    stores
-        .email_links
-        .redeem_link(&second.token_hash)
-        .await
-        .expect("redeem")
-        .expect("the link was there");
+    assert_eq!(
+        stores
+            .email_links
+            .delete_links_for_user(user, Some(second.purpose()))
+            .await
+            .expect("delete links"),
+        1,
+    );
     assert!(
         !exists(&mut raw, owner_links).await,
-        "the redeemed link left its owner's links",
+        "the deleted link left its owner's links",
     );
     assert!(
         !exists(&mut raw, common::key(&ns, "deadline:email_links")).await,
-        "the redeemed link left the deadline index",
+        "the deleted link left the deadline index",
     );
 }
 
@@ -336,13 +347,13 @@ async fn valkey_a_vanished_row_is_skipped_and_its_lookup_dropped() {
 }
 
 #[tokio::test]
-async fn redis_a_link_leaves_its_owners_links_when_replaced_or_redeemed() {
-    run_a_link_leaves_its_owners_links_when_replaced_or_redeemed(Backend::Redis).await;
+async fn redis_a_link_leaves_its_owners_links_when_redeemed_or_deleted() {
+    run_a_link_leaves_its_owners_links_when_redeemed_or_deleted(Backend::Redis).await;
 }
 
 #[tokio::test]
-async fn valkey_a_link_leaves_its_owners_links_when_replaced_or_redeemed() {
-    run_a_link_leaves_its_owners_links_when_replaced_or_redeemed(Backend::Valkey).await;
+async fn valkey_a_link_leaves_its_owners_links_when_redeemed_or_deleted() {
+    run_a_link_leaves_its_owners_links_when_redeemed_or_deleted(Backend::Valkey).await;
 }
 
 #[tokio::test]

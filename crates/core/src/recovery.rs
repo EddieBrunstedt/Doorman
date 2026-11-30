@@ -254,8 +254,10 @@ impl RecoveryManager {
             )
             .await?;
         // A registration started since the link was redeemed may belong to whoever holds a lost
-        // passkey or a stolen session, so it must not outlive the one the link started.
+        // passkey or a stolen session, so it must not outlive the one the link started. Drop any
+        // remaining unopened recovery links for the same reason.
         self.registrations.invalidate_pending(user.id).await?;
+        self.links.delete_for_user(user.id).await?;
         let session = self
             .records
             .issue_session(&passkey, transport, context.clone())

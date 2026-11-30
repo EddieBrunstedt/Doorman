@@ -26,17 +26,16 @@ CREATE INDEX idx_sessions_user_id ON sessions(user_id);
 CREATE INDEX idx_sessions_expires_at ON sessions(expires_at);
 
 CREATE TABLE email_links (
-    id BINARY(16) PRIMARY KEY,
-    token_hash BINARY(32) NOT NULL UNIQUE,
+    token_hash BINARY(32) PRIMARY KEY,
     purpose VARCHAR(32) NOT NULL,
     user_id BINARY(16),
     owner_email VARCHAR(255),
     new_email VARCHAR(255),
     session_id BINARY(16),
     created_at DATETIME(6) NOT NULL,
-    expires_at DATETIME(6) NOT NULL,
-    UNIQUE (user_id, purpose)
+    expires_at DATETIME(6) NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX idx_email_links_user_purpose ON email_links(user_id, purpose);
 CREATE INDEX idx_email_links_expires_at ON email_links(expires_at);
 
 CREATE TABLE passkeys (

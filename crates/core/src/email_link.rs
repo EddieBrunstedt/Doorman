@@ -130,6 +130,14 @@ impl EmailLinks {
         new_email: &EmailAddress,
         session_id: SessionId,
     ) -> Result<Issued> {
+        if let Some(refusal) = owner_refusal(owner) {
+            return Ok(Issued::Refused(refusal));
+        }
+        // Only the user's latest email-change request stays live, so correcting a mistyped
+        // address cancels the stray link sent to the first address.
+        self.links
+            .delete_links_for_user(owner.id, Some(EmailLinkPurpose::EmailChange))
+            .await?;
         self.issue_owned(
             owner,
             EmailLinkKind::EmailChange {
@@ -152,7 +160,7 @@ impl EmailLinks {
         let expires_at = self.lifetime.ends(now);
         let (token, token_hash) = generate_token()?;
         self.links
-            .replace_link(EmailLink {
+            .put_link(EmailLink {
                 token_hash,
                 kind,
                 created_at: now,
@@ -169,38 +177,27 @@ impl EmailLinks {
         }
     }
 
-    // Replaces any prior email-change link for this user without handing out a token, then
-    // discards the placeholder row. Used when a request is suppressed silently so a caller cannot
-    // probe it by testing whether an earlier link still redeems.
-    pub(crate) async fn clear_email_change(
-        &self,
-        owner: &User,
-        session_id: SessionId,
-    ) -> Result<Option<OwnerRefusal>> {
+    // Deletes any prior email-change link for this user when a request is suppressed silently, so
+    // a caller cannot probe whether the target address is taken by testing whether an earlier link
+    // still redeems.
+    pub(crate) async fn clear_email_change(&self, owner: &User) -> Result<Option<OwnerRefusal>> {
         if let Some(refusal) = owner_refusal(owner) {
             return Ok(Some(refusal));
         }
-        let now = self.clock.now();
-        let expires_at = self.lifetime.ends(now);
-        let (_token, token_hash) = generate_token()?;
         self.links
-            .replace_link(EmailLink {
-                token_hash,
-                kind: EmailLinkKind::EmailChange {
-                    user_id: owner.id,
-                    owner_email: owner.email.clone(),
-                    new_email: String::new(),
-                    session_id,
-                },
-                created_at: now,
-                expires_at,
-            })
+            .delete_links_for_user(owner.id, Some(EmailLinkPurpose::EmailChange))
             .await?;
-        self.discard(&token_hash).await;
         match self.records.confirm_written(owner.id, async {}).await? {
             Ok(_) => Ok(None),
             Err(refusal) => Ok(Some(refusal)),
         }
+    }
+
+    pub(crate) async fn delete_for_user(&self, user_id: UserId) -> Result<()> {
+        self.links
+            .delete_links_for_user(user_id, Some(self.purpose))
+            .await?;
+        Ok(())
     }
 
     async fn discard(&self, token_hash: &TokenHash) {

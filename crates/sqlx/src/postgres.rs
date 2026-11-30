@@ -41,5 +41,4 @@ crate::stores::sqlx_stores! {
     read_ts: crate::common::read_ts_postgres,
     read_opt_ts: crate::common::read_opt_ts_postgres,
     take: returning,
-    replace_link: upsert,
 }

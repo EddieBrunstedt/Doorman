@@ -13,16 +13,6 @@ pub(crate) fn storage_err(e: sqlx::Error) -> StorageError {
     }
 }
 
-#[cfg(feature = "mysql")]
-pub(crate) fn is_mysql_deadlock(e: &sqlx::Error) -> bool {
-    e.as_database_error()
-        .is_some_and(|db| matches!(db.code().as_deref(), Some("1213" | "40001")))
-}
-
-pub(crate) fn new_row_id_bytes() -> Vec<u8> {
-    Uuid::new_v4().as_bytes().to_vec()
-}
-
 #[cfg(feature = "sqlite")]
 pub(crate) fn ph_sqlite(sql: &'static str) -> Cow<'static, str> {
     Cow::Borrowed(sql)

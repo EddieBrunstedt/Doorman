@@ -163,7 +163,7 @@ mod tests {
             .expect("expired token");
         stores
             .email_links
-            .replace_link(EmailLink {
+            .put_link(EmailLink {
                 token_hash: TokenHash([4; 32]),
                 kind: EmailLinkKind::Recovery {
                     user_id,

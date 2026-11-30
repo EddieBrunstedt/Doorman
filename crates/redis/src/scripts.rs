@@ -35,14 +35,6 @@ local function index(key, id, pxat)
     redis.call('ZREMRANGEBYSCORE', key, '-inf', '(' .. server_now_ms())
     outlive(key, pxat)
 end
-
-local function forget_owner(key, ownership, field, id)
-    if ownership == 'set' then
-        redis.call('ZREM', key, id)
-    elseif ownership == 'field' and redis.call('HGET', key, field) == id then
-        redis.call('HDEL', key, field)
-    end
-end
 "#;
 
 pub(crate) const INSERT: &str = r#"
@@ -67,30 +59,6 @@ end
 return 1
 "#;
 
-pub(crate) const REPLACE: &str = r#"
--- KEYS: the new row, the deadline index, the owner's hash, then the row its field named when the
--- caller read it, unless ARGV[5] is empty.
--- ARGV: the row, its deadline, its id, its field in the owner's hash, and the id the caller read
--- from that field ('' for none).
-if redis.call('EXISTS', KEYS[1]) == 1 then
-    return 0
-end
--- The field decides which row is live, so a row it stops naming can't be taken even before it is
--- deleted. When another replace got in since the caller's read, KEYS[4] isn't the row the field
--- names now, and that row is left to its deadline.
-local current = redis.call('HGET', KEYS[3], ARGV[4]) or ''
-if current ~= '' and current == ARGV[5] then
-    redis.call('DEL', KEYS[4])
-    redis.call('ZREM', KEYS[2], current)
-end
-local pxat = tonumber(ARGV[2])
-redis.call('SET', KEYS[1], ARGV[1], 'PXAT', pxat)
-redis.call('HSET', KEYS[3], ARGV[4], ARGV[3])
-outlive(KEYS[3], pxat)
-index(KEYS[2], ARGV[3], pxat)
-return 1
-"#;
-
 pub(crate) const UPDATE: &str = r#"
 -- KEYS: the row, the deadline index, the row's lookups (ARGV[4] of them), then the owner index
 -- when ARGV[5] is 'set'.
@@ -112,38 +80,34 @@ return 1
 "#;
 
 pub(crate) const TAKE: &str = r#"
--- KEYS: the row, the deadline index, then the owner index unless ARGV[2] is 'none'.
--- ARGV: the row id, the ownership, the row's field in the owner's hash.
+-- KEYS: the row, the deadline index, then the owner index when ARGV[2] is 'set'.
+-- ARGV: the row id, the ownership ('none' or 'set').
 local value = redis.call('GET', KEYS[1])
 if not value then
     return false
 end
 redis.call('DEL', KEYS[1])
 redis.call('ZREM', KEYS[2], ARGV[1])
-if ARGV[2] == 'field' and redis.call('HGET', KEYS[3], ARGV[3]) ~= ARGV[1] then
-    -- A replace has made another row live in this one's place.
-    return false
-end
-if ARGV[2] ~= 'none' then
-    forget_owner(KEYS[3], ARGV[2], ARGV[3], ARGV[1])
+if ARGV[2] == 'set' then
+    redis.call('ZREM', KEYS[3], ARGV[1])
 end
 return value
 "#;
 
 pub(crate) const DELETE: &str = r#"
 -- Runs even on a full server (see `removing_script`), so it only reads and removes.
--- KEYS[1] is the deadline index; each row then declares the row, its lookups and, unless its
--- ownership is 'none', its owner index.
+-- KEYS[1] is the deadline index; each row then declares the row, its lookups and, when its
+-- ownership is 'set', its owner index.
 -- ARGV[1] is the cutoff: a row whose deadline index entry is gone or later than it is kept, so a
 -- row that slid since the caller read the index survives. '+inf' deletes regardless. Each row then
--- gives its id, its lookup count, its ownership and its field in the owner's hash.
+-- gives its id, its lookup count and its ownership ('none' or 'set').
 local cutoff = ARGV[1]
 local deleted = 0
 local k = 2
-for i = 2, #ARGV, 4 do
-    local id, lookups, ownership, field = ARGV[i], tonumber(ARGV[i + 1]), ARGV[i + 2], ARGV[i + 3]
+for i = 2, #ARGV, 3 do
+    local id, lookups, ownership = ARGV[i], tonumber(ARGV[i + 1]), ARGV[i + 2]
     local count = lookups + 1
-    if ownership ~= 'none' then
+    if ownership == 'set' then
         count = count + 1
     end
     local due = true
@@ -157,8 +121,8 @@ for i = 2, #ARGV, 4 do
             redis.call('DEL', KEYS[j])
         end
         redis.call('ZREM', KEYS[1], id)
-        if ownership ~= 'none' then
-            forget_owner(KEYS[k + lookups + 1], ownership, field, id)
+        if ownership == 'set' then
+            redis.call('ZREM', KEYS[k + lookups + 1], id)
         end
     end
     k = k + count

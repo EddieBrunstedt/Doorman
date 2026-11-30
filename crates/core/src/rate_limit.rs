@@ -22,9 +22,11 @@ pub enum RateLimit {
     LoginFinishPerIp,
     LoginFinishPerPasskey,
     SignupRequestPerIp,
+    SignupRequestPerEmailPerIp,
     SignupRequestPerEmail,
     RecoveryRequestPerIp,
-    RecoveryRequestPerEmail,
+    RecoveryRequestPerEmailPerIp,
+    RecoveryRequestPerEmailPerIpDaily,
     RecoveryRequestPerEmailDaily,
     RecoveryRequestGlobal,
     EmailChangeRequestPerIp,
@@ -38,9 +40,11 @@ impl RateLimit {
             Self::LoginFinishPerIp => "login_finish_per_ip",
             Self::LoginFinishPerPasskey => "login_finish_per_passkey",
             Self::SignupRequestPerIp => "signup_request_per_ip",
+            Self::SignupRequestPerEmailPerIp => "signup_request_per_email_per_ip",
             Self::SignupRequestPerEmail => "signup_request_per_email",
             Self::RecoveryRequestPerIp => "recovery_request_per_ip",
-            Self::RecoveryRequestPerEmail => "recovery_request_per_email",
+            Self::RecoveryRequestPerEmailPerIp => "recovery_request_per_email_per_ip",
+            Self::RecoveryRequestPerEmailPerIpDaily => "recovery_request_per_email_per_ip_daily",
             Self::RecoveryRequestPerEmailDaily => "recovery_request_per_email_daily",
             Self::RecoveryRequestGlobal => "recovery_request_global",
             Self::EmailChangeRequestPerIp => "email_change_request_per_ip",
@@ -64,9 +68,11 @@ pub struct RateLimits {
     pub login_finish_per_ip: Option<RateLimitPolicy>,
     pub login_finish_per_passkey: Option<RateLimitPolicy>,
     pub signup_request_per_ip: Option<RateLimitPolicy>,
+    pub signup_request_per_email_per_ip: Option<RateLimitPolicy>,
     pub signup_request_per_email: Option<RateLimitPolicy>,
     pub recovery_request_per_ip: Option<RateLimitPolicy>,
-    pub recovery_request_per_email: Option<RateLimitPolicy>,
+    pub recovery_request_per_email_per_ip: Option<RateLimitPolicy>,
+    pub recovery_request_per_email_per_ip_daily: Option<RateLimitPolicy>,
     pub recovery_request_per_email_daily: Option<RateLimitPolicy>,
     pub recovery_request_global: Option<RateLimitPolicy>,
     pub email_change_request_per_ip: Option<RateLimitPolicy>,
@@ -80,9 +86,11 @@ impl RateLimits {
             login_finish_per_ip: None,
             login_finish_per_passkey: None,
             signup_request_per_ip: None,
+            signup_request_per_email_per_ip: None,
             signup_request_per_email: None,
             recovery_request_per_ip: None,
-            recovery_request_per_email: None,
+            recovery_request_per_email_per_ip: None,
+            recovery_request_per_email_per_ip_daily: None,
             recovery_request_per_email_daily: None,
             recovery_request_global: None,
             email_change_request_per_ip: None,
@@ -96,9 +104,13 @@ impl RateLimits {
             RateLimit::LoginFinishPerIp => self.login_finish_per_ip,
             RateLimit::LoginFinishPerPasskey => self.login_finish_per_passkey,
             RateLimit::SignupRequestPerIp => self.signup_request_per_ip,
+            RateLimit::SignupRequestPerEmailPerIp => self.signup_request_per_email_per_ip,
             RateLimit::SignupRequestPerEmail => self.signup_request_per_email,
             RateLimit::RecoveryRequestPerIp => self.recovery_request_per_ip,
-            RateLimit::RecoveryRequestPerEmail => self.recovery_request_per_email,
+            RateLimit::RecoveryRequestPerEmailPerIp => self.recovery_request_per_email_per_ip,
+            RateLimit::RecoveryRequestPerEmailPerIpDaily => {
+                self.recovery_request_per_email_per_ip_daily
+            }
             RateLimit::RecoveryRequestPerEmailDaily => self.recovery_request_per_email_daily,
             RateLimit::RecoveryRequestGlobal => self.recovery_request_global,
             RateLimit::EmailChangeRequestPerIp => self.email_change_request_per_ip,
@@ -117,10 +129,14 @@ impl Default for RateLimits {
             login_finish_per_ip: Some(RateLimitPolicy::new(60, MINUTE)),
             login_finish_per_passkey: Some(RateLimitPolicy::new(30, MINUTE)),
             signup_request_per_ip: Some(RateLimitPolicy::new(5, HOUR)),
-            signup_request_per_email: Some(RateLimitPolicy::new(3, HOUR)),
+            // Each per-(email, network) limit stays strictly below the matching per-email cap over
+            // the same window, so one network cannot spend another caller's share.
+            signup_request_per_email_per_ip: Some(RateLimitPolicy::new(3, HOUR)),
+            signup_request_per_email: Some(RateLimitPolicy::new(10, HOUR)),
             recovery_request_per_ip: Some(RateLimitPolicy::new(20, HOUR)),
-            recovery_request_per_email: Some(RateLimitPolicy::new(5, HOUR)),
-            recovery_request_per_email_daily: Some(RateLimitPolicy::new(10, DAY)),
+            recovery_request_per_email_per_ip: Some(RateLimitPolicy::new(3, HOUR)),
+            recovery_request_per_email_per_ip_daily: Some(RateLimitPolicy::new(4, DAY)),
+            recovery_request_per_email_daily: Some(RateLimitPolicy::new(12, DAY)),
             recovery_request_global: None,
             email_change_request_per_ip: Some(RateLimitPolicy::new(10, HOUR)),
             email_change_request_per_user: Some(RateLimitPolicy::new(5, HOUR)),
@@ -227,15 +243,22 @@ impl Attempt<'_> {
                 RateLimit::LoginFinishPerIp.charging(&ip),
                 RateLimit::LoginFinishPerPasskey.charging(&hash_subject(passkey.as_bytes())),
             ],
-            Self::SignupRequest { email } => vec![
-                RateLimit::SignupRequestPerIp.charging(&ip),
-                RateLimit::SignupRequestPerEmail.charging(&hash_subject(email.as_str().as_bytes())),
-            ],
+            Self::SignupRequest { email } => {
+                let email_hash = hash_subject(email.as_str().as_bytes());
+                let email_and_ip = format!("{email_hash}:{ip}");
+                vec![
+                    RateLimit::SignupRequestPerIp.charging(&ip),
+                    RateLimit::SignupRequestPerEmailPerIp.charging(&email_and_ip),
+                    RateLimit::SignupRequestPerEmail.charging(&email_hash),
+                ]
+            }
             Self::RecoveryRequest { email } => {
                 let email_hash = hash_subject(email.as_str().as_bytes());
+                let email_and_ip = format!("{email_hash}:{ip}");
                 vec![
                     RateLimit::RecoveryRequestPerIp.charging(&ip),
-                    RateLimit::RecoveryRequestPerEmail.charging(&email_hash),
+                    RateLimit::RecoveryRequestPerEmailPerIp.charging(&email_and_ip),
+                    RateLimit::RecoveryRequestPerEmailPerIpDaily.charging(&email_and_ip),
                     RateLimit::RecoveryRequestPerEmailDaily.charging(&email_hash),
                     RateLimit::RecoveryRequestGlobal.charging_everyone(),
                 ]

@@ -205,6 +205,10 @@ impl Step {
                         format!("signup_request_per_ip:{ip}"),
                     ),
                     (
+                        RateLimit::SignupRequestPerEmailPerIp,
+                        format!("signup_request_per_email_per_ip:{email}:{ip}"),
+                    ),
+                    (
                         RateLimit::SignupRequestPerEmail,
                         format!("signup_request_per_email:{email}"),
                     ),
@@ -218,8 +222,12 @@ impl Step {
                         format!("recovery_request_per_ip:{ip}"),
                     ),
                     (
-                        RateLimit::RecoveryRequestPerEmail,
-                        format!("recovery_request_per_email:{email}"),
+                        RateLimit::RecoveryRequestPerEmailPerIp,
+                        format!("recovery_request_per_email_per_ip:{email}:{ip}"),
+                    ),
+                    (
+                        RateLimit::RecoveryRequestPerEmailPerIpDaily,
+                        format!("recovery_request_per_email_per_ip_daily:{email}:{ip}"),
                     ),
                     (
                         RateLimit::RecoveryRequestPerEmailDaily,
@@ -571,4 +579,163 @@ async fn login_finish_keys_passkey_rate_limit_by_fixed_size_hash() {
     for key in &passkey_keys {
         assert_eq!(key.len(), "login_finish_per_passkey:".len() + 64);
     }
+}
+
+fn ipv4_context(octet: u8) -> SessionContext {
+    let ip: ClientIp = format!("198.51.100.{octet}").parse().expect("ipv4");
+    SessionContext::new(ip, None)
+}
+
+fn ipv6_in_prefix_context(host: u128) -> SessionContext {
+    let ip = Ipv6Addr::from(0x2001_0db8_0bad_0001_0000_0000_0000_0000_u128 + host);
+    SessionContext::new(ClientIp::new(ip.into()), None)
+}
+
+#[tokio::test]
+async fn a_stranger_cannot_use_up_a_users_recovery_requests() {
+    let clock = Arc::new(doorman_test_support::MockClock::new(
+        jiff::Timestamp::from_second(1_700_000_000).expect("timestamp"),
+    ));
+    let limiter = Arc::new(InMemoryRateLimiter::new(clock.clone()));
+    let h = Harness::builder()
+        .rate_limiting(RateLimiting::enforced(limiter))
+        .build();
+    provision_user(&h, EMAIL).await;
+
+    let defaults = RateLimits::default();
+    let per_pair_hour = defaults
+        .recovery_request_per_email_per_ip
+        .expect("on by default")
+        .max_attempts;
+    let per_pair_day = defaults
+        .recovery_request_per_email_per_ip_daily
+        .expect("on by default")
+        .max_attempts;
+    let per_email_day = defaults
+        .recovery_request_per_email_daily
+        .expect("on by default")
+        .max_attempts;
+
+    // A stranger rotating addresses inside one IPv6 /64 exhausts their hourly share.
+    for host in 1..=u128::from(per_pair_hour) {
+        h.recovery
+            .request_recovery(EMAIL, ipv6_in_prefix_context(host))
+            .await
+            .expect("stranger hourly share");
+    }
+    let err = h
+        .recovery
+        .request_recovery(EMAIL, ipv6_in_prefix_context(99))
+        .await
+        .expect_err("stranger hits hourly per-(email, network) limit");
+    assert!(matches!(err, Error::RateLimited { .. }), "got {err:?}");
+
+    // Even after the hourly window resets, the same network hits its daily per-(email, network)
+    // cap and cannot drain the overall daily per-email budget.
+    clock.advance(jiff::SignedDuration::from_hours(2));
+    for host in 1..=u128::from(per_pair_day - per_pair_hour) {
+        h.recovery
+            .request_recovery(EMAIL, ipv6_in_prefix_context(100 + host))
+            .await
+            .expect("stranger remaining daily share");
+    }
+    clock.advance(jiff::SignedDuration::from_hours(2));
+    let err = h
+        .recovery
+        .request_recovery(EMAIL, ipv6_in_prefix_context(200))
+        .await
+        .expect_err("stranger stays capped for the day");
+    assert!(matches!(err, Error::RateLimited { .. }), "got {err:?}");
+
+    // The user on their own network still gets their full hourly share.
+    for _ in 0..per_pair_hour {
+        h.recovery
+            .request_recovery(EMAIL, ipv4_context(7))
+            .await
+            .expect("the user's own recovery request succeeds");
+    }
+
+    // Across enough distinct networks, the overall daily per-email cap still stops email bombing.
+    let used = per_pair_day + per_pair_hour;
+    for i in 0..(per_email_day - used) {
+        h.recovery
+            .request_recovery(EMAIL, ipv4_context(20 + i as u8))
+            .await
+            .expect("distinct network within daily email cap");
+    }
+    let audited_before = h.audit.events().len();
+    let err = h
+        .recovery
+        .request_recovery(EMAIL, ipv4_context(200))
+        .await
+        .expect_err("overall daily per-email cap holds across networks");
+    assert!(matches!(err, Error::RateLimited { .. }), "got {err:?}");
+    assert!(
+        kinds(&h.audit.events()[audited_before..]).contains(&AuditEventKind::RateLimited {
+            limit: RateLimit::RecoveryRequestPerEmailDaily,
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_stranger_cannot_use_up_a_users_signup_requests() {
+    let clock = Arc::new(doorman_test_support::MockClock::new(
+        jiff::Timestamp::from_second(1_700_000_000).expect("timestamp"),
+    ));
+    let limiter = Arc::new(InMemoryRateLimiter::new(clock));
+    let h = Harness::builder()
+        .rate_limiting(RateLimiting::enforced(limiter))
+        .build();
+
+    let defaults = RateLimits::default();
+    let per_pair = defaults
+        .signup_request_per_email_per_ip
+        .expect("on by default")
+        .max_attempts;
+    let per_email = defaults
+        .signup_request_per_email
+        .expect("on by default")
+        .max_attempts;
+
+    for host in 1..=u128::from(per_pair) {
+        h.signup
+            .request_signup(EMAIL, None, ipv6_in_prefix_context(host))
+            .await
+            .expect("stranger hourly share");
+    }
+    let err = h
+        .signup
+        .request_signup(EMAIL, None, ipv6_in_prefix_context(99))
+        .await
+        .expect_err("stranger hits per-(email, network) limit");
+    assert!(matches!(err, Error::RateLimited { .. }), "got {err:?}");
+
+    // The real user on another network still gets their full hourly share.
+    for _ in 0..per_pair {
+        h.signup
+            .request_signup(EMAIL, None, ipv4_context(7))
+            .await
+            .expect("the user's own signup request succeeds");
+    }
+
+    // Distinct networks together still hit the overall per-email cap.
+    let used = per_pair * 2;
+    for i in 0..(per_email - used) {
+        h.signup
+            .request_signup(EMAIL, None, ipv4_context(20 + i as u8))
+            .await
+            .expect("distinct network within per-email cap");
+    }
+    let audited_before = h.audit.events().len();
+    let err = h
+        .signup
+        .request_signup(EMAIL, None, ipv4_context(200))
+        .await
+        .expect_err("overall per-email cap holds across networks");
+    assert!(matches!(err, Error::RateLimited { .. }), "got {err:?}");
+    assert!(
+        kinds(&h.audit.events()[audited_before..]).contains(&AuditEventKind::RateLimited {
+            limit: RateLimit::SignupRequestPerEmail,
+        })
+    );
 }

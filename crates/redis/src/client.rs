@@ -110,12 +110,4 @@ impl RedisClient {
         )
         .await
     }
-
-    pub(crate) async fn hget(&self, key: &Key, field: &str) -> StorageResult<Option<String>> {
-        self.query(redis::cmd("HGET").arg(key).arg(field)).await
-    }
-
-    pub(crate) async fn hgetall(&self, key: &Key) -> StorageResult<Vec<(String, String)>> {
-        self.query(redis::cmd("HGETALL").arg(key)).await
-    }
 }

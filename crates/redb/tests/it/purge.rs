@@ -24,7 +24,7 @@ fn now() -> Timestamp {
     "2100-01-01T00:00:00Z".parse().expect("valid timestamp")
 }
 
-// One row in every expiring table, each with its own owner, so no email link replaces another.
+// One row in every expiring table.
 async fn seed(stores: &ExpiringStores, tag: &str, expires_at: Timestamp) -> SessionId {
     let created_at = expires_at - SignedDuration::from_hours(2);
     let session = Session {
@@ -47,7 +47,7 @@ async fn seed(stores: &ExpiringStores, tag: &str, expires_at: Timestamp) -> Sess
         .expect("session");
     stores
         .email_links
-        .replace_link(EmailLink {
+        .put_link(EmailLink {
             token_hash: hash_token(&format!("{tag}-link")),
             kind: EmailLinkKind::Recovery {
                 user_id: UserId::new(),

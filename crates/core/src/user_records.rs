@@ -210,7 +210,7 @@ impl UserRecords {
 
     async fn delete_expiring_rows(&self, user_id: UserId) -> Result<u64> {
         let revoked_count = self.sessions.revoke_all_for_user(user_id).await?;
-        self.links.delete_links_for_user(user_id).await?;
+        self.links.delete_links_for_user(user_id, None).await?;
         self.challenges
             .delete_registrations_for_user(user_id)
             .await?;

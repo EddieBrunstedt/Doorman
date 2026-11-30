@@ -63,7 +63,7 @@ async fn run_a_full_server_still_deletes_a_users_rows(backend: Backend) {
         .expect("create session");
     stores
         .email_links
-        .replace_link(link(user, "full-server-link"))
+        .put_link(link(user, "full-server-link"))
         .await
         .expect("issue link");
     stores
@@ -90,7 +90,7 @@ async fn run_a_full_server_still_deletes_a_users_rows(backend: Backend) {
     assert_eq!(
         stores
             .email_links
-            .delete_links_for_user(user)
+            .delete_links_for_user(user, None)
             .await
             .expect("delete links"),
         1,

@@ -64,8 +64,6 @@ pub(crate) enum Ownership {
     None,
     // A sorted set of the owner's row ids, scored by deadline.
     Set,
-    // A hash naming at most one row per field.
-    Field,
 }
 
 #[derive(Clone, Copy, Debug)]

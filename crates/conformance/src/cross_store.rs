@@ -167,15 +167,15 @@ pub(crate) async fn owner_indexes_track_removals(stores: &ExpiringStores) {
     );
 
     let tokens = &stores.email_links;
-    let replaced = EmailLink {
-        created_at: days(-2),
-        expires_at: days(365),
-        ..recovery_link("index-replaced-token", user_id)
-    };
     let redeemed = EmailLink {
         created_at: days(-2),
         expires_at: days(365),
         ..recovery_link("index-redeemed-token", user_id)
+    };
+    let purpose_deleted = EmailLink {
+        created_at: days(-2),
+        expires_at: days(365),
+        ..recovery_link("index-purpose-deleted-token", user_id)
     };
     let expired = EmailLink {
         created_at: days(-2),
@@ -187,8 +187,8 @@ pub(crate) async fn owner_indexes_track_removals(stores: &ExpiringStores) {
         expires_at: days(365),
         ..email_change_link("index-remaining-token", user_id)
     };
-    for t in [&replaced, &redeemed, &expired] {
-        tokens.replace_link(t.clone()).await.expect("create token");
+    for t in [&redeemed, &purpose_deleted, &expired] {
+        tokens.put_link(t.clone()).await.expect("create token");
     }
     assert!(
         tokens
@@ -198,17 +198,25 @@ pub(crate) async fn owner_indexes_track_removals(stores: &ExpiringStores) {
             .is_some(),
         "the token is redeemed",
     );
+    assert_eq!(
+        tokens
+            .delete_links_for_user(user_id, Some(purpose_deleted.purpose()))
+            .await
+            .expect("delete recovery tokens"),
+        1,
+        "only the remaining recovery token is deleted by purpose",
+    );
     assert!(
         tokens.purge_expired(now).await.expect("purge tokens") >= 1,
         "the expired token was purged",
     );
     tokens
-        .replace_link(remaining)
+        .put_link(remaining)
         .await
         .expect("create remaining token");
     assert_eq!(
         tokens
-            .delete_links_for_user(user_id)
+            .delete_links_for_user(user_id, None)
             .await
             .expect("delete tokens"),
         1,
@@ -405,13 +413,13 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
     };
     stores
         .email_links
-        .replace_link(link.clone())
+        .put_link(link.clone())
         .await
         .expect("create link");
     assert_refused(
         stores
             .email_links
-            .replace_link(EmailLink {
+            .put_link(EmailLink {
                 kind: EmailLinkKind::Recovery {
                     user_id: intruder,
                     owner_email: None,
@@ -420,7 +428,7 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
             })
             .await,
         StorageErrorKind::Conflict,
-        "duplicate email link hash via replace_link",
+        "duplicate owned email link hash via put_link",
     );
     assert_refused(
         stores
@@ -433,12 +441,12 @@ pub(crate) async fn inserts_refuse_duplicate_keys(stores: &ExpiringStores) {
             })
             .await,
         StorageErrorKind::Conflict,
-        "duplicate email link hash via put_link",
+        "duplicate signup email link hash via put_link",
     );
     assert_eq!(
         stores
             .email_links
-            .delete_links_for_user(intruder)
+            .delete_links_for_user(intruder, None)
             .await
             .expect("delete intruder links"),
         0,

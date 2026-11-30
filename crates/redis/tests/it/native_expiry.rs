@@ -88,9 +88,9 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
     };
     stores
         .email_links
-        .replace_link(link.clone())
+        .put_link(link.clone())
         .await
-        .expect("replace link");
+        .expect("put link");
     assert_eq!(
         expire_time(
             &mut raw,
@@ -116,9 +116,9 @@ async fn run_every_row_expires_at_its_deadline(backend: Backend) {
     };
     stores
         .email_links
-        .replace_link(shorter)
+        .put_link(shorter)
         .await
-        .expect("replace shorter link");
+        .expect("put shorter link");
     assert_eq!(
         expire_time(
             &mut raw,

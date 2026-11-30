@@ -317,7 +317,7 @@ async fn request_rejects_invalid_email() {
 }
 
 #[tokio::test]
-async fn recovery_request_invalidates_prior_recovery_token() {
+async fn a_later_recovery_request_keeps_an_earlier_unopened_link_alive() {
     let h = Harness::fresh();
     let _ = provision_user(&h, "alice@example.com").await;
 
@@ -341,12 +341,76 @@ async fn recovery_request_invalidates_prior_recovery_token() {
         .expect("second");
     h.drain().await;
 
-    let err = h
-        .recovery
+    h.recovery
         .redeem_recovery_link(&first_token, request_context())
         .await
-        .expect_err("first now invalid");
-    assert!(matches!(err, Error::InvalidEmailLink));
+        .expect("a later recovery request does not invalidate an earlier unopened link");
+}
+
+#[tokio::test]
+async fn finishing_recovery_invalidates_remaining_recovery_links_without_touching_email_change() {
+    let h = Harness::fresh();
+    let user = provision_user(&h, "alice@example.com").await;
+    let session = session_for(&h, &user).await;
+
+    h.session_manager
+        .perform(
+            &session,
+            DestructiveAction::RequestEmailChange {
+                new_email: "alice-new@example.com".into(),
+            },
+            None,
+            request_context(),
+        )
+        .await
+        .expect("request email change");
+    h.drain().await;
+    let email_change_token = last_email_change_token(&h);
+
+    for _ in 0..2 {
+        h.recovery
+            .request_recovery("alice@example.com", request_context())
+            .await
+            .expect("request recovery");
+    }
+    h.drain().await;
+    let recovery_tokens: Vec<String> = h
+        .email
+        .sent()
+        .into_iter()
+        .filter(|e| e.subject == "Recover access with a new passkey")
+        .map(|e| token_from_email(&e.body_text, RECOVERY_URL))
+        .collect();
+    assert_eq!(recovery_tokens.len(), 2);
+
+    let started = h
+        .recovery
+        .redeem_recovery_link(&recovery_tokens[0], request_context())
+        .await
+        .expect("redeem first recovery link");
+    let attestation = authenticator().do_registration(started.options);
+    h.recovery
+        .finish_recovery(
+            &started.challenge_id,
+            &attestation,
+            None,
+            RequestTransport::Cookie,
+            request_context(),
+        )
+        .await
+        .expect("finish recovery");
+
+    let err = h
+        .recovery
+        .redeem_recovery_link(&recovery_tokens[1], request_context())
+        .await
+        .expect_err("remaining recovery link is invalidated when recovery finishes");
+    assert!(matches!(err, Error::InvalidEmailLink), "got {err:?}");
+
+    h.user
+        .confirm_email_change(&email_change_token, request_context())
+        .await
+        .expect("finishing recovery leaves another session's email-change link intact");
 }
 
 #[tokio::test]
@@ -390,12 +454,10 @@ async fn request_response_shape_is_identical_known_unknown_and_on_send_failure()
         .into_iter()
         .find(|e| e.subject == "Recover access with a new passkey")
         .expect("the second link was attempted");
-    let err = h
-        .recovery
+    h.recovery
         .redeem_recovery_link(&first_token, request_context())
         .await
-        .expect_err("the earlier link was invalidated");
-    assert!(matches!(err, Error::InvalidEmailLink));
+        .expect("the earlier link stays live alongside the later one");
     h.recovery
         .redeem_recovery_link(
             &token_from_email(&bounced_link.body_text, RECOVERY_URL),

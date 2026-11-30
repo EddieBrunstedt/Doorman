@@ -126,9 +126,9 @@ async fn every_row_expires_at_its_deadline() {
     };
     stores
         .email_links
-        .replace_link(link.clone())
+        .put_link(link.clone())
         .await
-        .expect("replace link");
+        .expect("put link");
     assert_eq!(
         stored_expires_at(
             &db,

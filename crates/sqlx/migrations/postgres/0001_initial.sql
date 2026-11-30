@@ -25,17 +25,16 @@ CREATE INDEX idx_sessions_user_id ON sessions(user_id);
 CREATE INDEX idx_sessions_expires_at ON sessions(expires_at);
 
 CREATE TABLE email_links (
-    id BYTEA PRIMARY KEY,
-    token_hash BYTEA NOT NULL UNIQUE,
+    token_hash BYTEA PRIMARY KEY,
     purpose TEXT NOT NULL,
     user_id BYTEA,
     owner_email TEXT,
     new_email TEXT,
     session_id BYTEA,
     created_at TIMESTAMPTZ NOT NULL,
-    expires_at TIMESTAMPTZ NOT NULL,
-    UNIQUE (user_id, purpose)
+    expires_at TIMESTAMPTZ NOT NULL
 );
+CREATE INDEX idx_email_links_user_purpose ON email_links(user_id, purpose);
 CREATE INDEX idx_email_links_expires_at ON email_links(expires_at);
 
 CREATE TABLE passkeys (

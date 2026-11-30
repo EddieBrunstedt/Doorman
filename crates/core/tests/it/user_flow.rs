@@ -982,3 +982,51 @@ async fn an_email_change_requested_while_its_session_is_revoked_cannot_confirm()
         .expect("user present");
     assert_eq!(stored.email.as_deref(), Some("alice@example.com"));
 }
+
+#[tokio::test]
+async fn a_later_email_change_request_invalidates_the_prior_link() {
+    let h = Harness::fresh();
+    let alice = logged_in_user(&h, "alice@example.com").await;
+
+    h.session_manager
+        .perform(
+            &alice.session.session,
+            DestructiveAction::RequestEmailChange {
+                new_email: "typo@example.com".into(),
+            },
+            None,
+            request_context(),
+        )
+        .await
+        .expect("first email change");
+    h.drain().await;
+    let first_token = last_email_change_token(&h);
+
+    h.session_manager
+        .perform(
+            &alice.session.session,
+            DestructiveAction::RequestEmailChange {
+                new_email: "correct@example.com".into(),
+            },
+            None,
+            request_context(),
+        )
+        .await
+        .expect("second email change");
+    h.drain().await;
+    let second_token = last_email_change_token(&h);
+
+    let err = h
+        .user
+        .confirm_email_change(&first_token, request_context())
+        .await
+        .expect_err("the earlier email-change link is invalidated");
+    assert!(matches!(err, Error::InvalidEmailLink), "got {err:?}");
+
+    let outcome = h
+        .user
+        .confirm_email_change(&second_token, request_context())
+        .await
+        .expect("the newer email-change link confirms");
+    assert_eq!(outcome.user.email.as_deref(), Some("correct@example.com"));
+}

@@ -1,7 +1,6 @@
 use async_trait::async_trait;
-use doorman_core::encoding::purpose_to_str;
 use doorman_core::error::{StorageError, StorageResult};
-use doorman_core::storage::{EmailLink, EmailLinkStore, TokenHash, UserId};
+use doorman_core::storage::{EmailLink, EmailLinkPurpose, EmailLinkStore, TokenHash, UserId};
 use jiff::Timestamp;
 
 use crate::client::RedisClient;
@@ -12,7 +11,7 @@ impl Expiring for EmailLink {
     const FAMILY: Family = Family {
         row: "email_link",
         rows: "email_links",
-        ownership: Ownership::Field,
+        ownership: Ownership::Set,
     };
 
     fn id(&self) -> String {
@@ -25,10 +24,6 @@ impl Expiring for EmailLink {
 
     fn owner(&self) -> Option<UserId> {
         self.user_id()
-    }
-
-    fn owner_field(&self) -> &'static str {
-        purpose_to_str(self.purpose())
     }
 }
 
@@ -47,26 +42,7 @@ impl RedisEmailLinkStore {
 #[async_trait]
 impl EmailLinkStore for RedisEmailLinkStore {
     async fn put_link(&self, link: EmailLink) -> StorageResult<()> {
-        if link.user_id().is_some() {
-            return Err(StorageError::msg(
-                "put_link is for unowned links; use replace_link for user-owned links",
-            ));
-        }
         match self.table.insert(&link).await? {
-            Insert::Done => Ok(()),
-            Insert::Conflict => Err(StorageError::conflict(
-                "email link token hash already exists",
-            )),
-        }
-    }
-
-    async fn replace_link(&self, link: EmailLink) -> StorageResult<()> {
-        if link.user_id().is_none() {
-            return Err(StorageError::msg(
-                "replace_link requires a user-owned link; use put_link for unowned links",
-            ));
-        }
-        match self.table.replace(&link).await? {
             Insert::Done => Ok(()),
             Insert::Conflict => Err(StorageError::conflict(
                 "email link token hash already exists",
@@ -78,8 +54,19 @@ impl EmailLinkStore for RedisEmailLinkStore {
         self.table.take(&keys::token_hash_hex(hash)).await
     }
 
-    async fn delete_links_for_user(&self, user_id: UserId) -> StorageResult<u64> {
-        self.table.delete_owned(user_id, None).await
+    async fn delete_links_for_user(
+        &self,
+        user_id: UserId,
+        purpose: Option<EmailLinkPurpose>,
+    ) -> StorageResult<u64> {
+        match purpose {
+            Some(purpose) => {
+                self.table
+                    .delete_owned_where(user_id, |link| link.purpose() == purpose)
+                    .await
+            }
+            None => self.table.delete_owned(user_id, None).await,
+        }
     }
 
     async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64> {

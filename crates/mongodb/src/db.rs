@@ -114,7 +114,6 @@ impl MongoDb {
             (
                 self.email_links(),
                 vec![
-                    unique("idx_email_links_token_hash", "token_hash"),
                     lookup("idx_email_links_user_id", "user_id"),
                     expiry("idx_email_links_expires_at"),
                 ],

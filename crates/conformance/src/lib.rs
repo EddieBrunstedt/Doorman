@@ -19,10 +19,8 @@ use crate::dpop_proofs::{
     dpop_proof_purge_expired, dpop_proof_single_use, dpop_proof_single_use_under_concurrency,
 };
 use crate::email_links::{
-    email_link_email_change_payload, email_link_purge_and_delete,
-    email_link_racing_replaces_leave_one_link, email_link_replaces_its_owners_link,
-    email_link_replaces_racing_across_owners_keep_every_link, email_link_signup_coexists,
-    email_link_single_use,
+    email_link_email_change_payload, email_link_multiple_links_coexist,
+    email_link_purge_and_delete, email_link_single_use,
 };
 use crate::limits::{expiring_hold_values_at_core_limits, records_hold_values_at_core_limits};
 use crate::passkey_challenges::{
@@ -73,11 +71,8 @@ const RECORD_CHECKS: &[Check<RecordStores>] = checks![
 
 const EXPIRING_CHECKS: &[Check<ExpiringStores>] = checks![
     email_link_single_use,
-    email_link_signup_coexists,
+    email_link_multiple_links_coexist,
     email_link_email_change_payload,
-    email_link_replaces_its_owners_link,
-    email_link_racing_replaces_leave_one_link,
-    email_link_replaces_racing_across_owners_keep_every_link,
     email_link_purge_and_delete,
     sessions_crud_and_queries,
     sessions_purge_expired,

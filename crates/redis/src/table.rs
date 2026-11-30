@@ -1,7 +1,7 @@
 use std::marker::PhantomData;
 use std::sync::LazyLock;
 
-use doorman_core::error::{StorageError, StorageResult};
+use doorman_core::error::StorageResult;
 use doorman_core::storage::UserId;
 use jiff::Timestamp;
 use redis::Script;
@@ -12,7 +12,6 @@ use crate::rows::{self, Stored};
 use crate::scripts;
 
 static INSERT: LazyLock<Script> = LazyLock::new(|| scripts::script(scripts::INSERT));
-static REPLACE: LazyLock<Script> = LazyLock::new(|| scripts::script(scripts::REPLACE));
 static UPDATE: LazyLock<Script> = LazyLock::new(|| scripts::script(scripts::UPDATE));
 static TAKE: LazyLock<Script> = LazyLock::new(|| scripts::script(scripts::TAKE));
 static DELETE: LazyLock<Script> = LazyLock::new(|| scripts::removing_script(scripts::DELETE));
@@ -30,10 +29,6 @@ pub(crate) trait Expiring: Stored + Send + Sync {
         None
     }
 
-    fn owner_field(&self) -> &'static str {
-        ""
-    }
-
     // Keys that name this row by another unique value; each holds the row's id.
     fn lookups(&self, _keys: &Keys) -> Vec<Key> {
         Vec::new()
@@ -42,7 +37,6 @@ pub(crate) trait Expiring: Stored + Send + Sync {
 
 struct Found<R> {
     id: String,
-    field: String,
     row: Option<R>,
 }
 
@@ -89,16 +83,11 @@ impl<R: Expiring> Table<R> {
     fn owner_index(&self, row: &R) -> Option<Key> {
         match R::FAMILY.ownership {
             Ownership::None => None,
-            Ownership::Set | Ownership::Field => row.owner().map(|owner| self.owned(owner)),
+            Ownership::Set => row.owner().map(|owner| self.owned(owner)),
         }
     }
 
     pub(crate) async fn insert(&self, row: &R) -> StorageResult<Insert> {
-        if matches!(R::FAMILY.ownership, Ownership::Field) && row.owner().is_some() {
-            return Err(StorageError::msg(
-                "a row owned by field is written with replace",
-            ));
-        }
         let id = row.id();
         let row_key = self.row_key(&id);
         let lookups = row.lookups(self.keys());
@@ -119,40 +108,6 @@ impl<R: Expiring> Table<R> {
         args.extend(lookups.iter().map(|_| id.clone()));
 
         let inserted: i64 = self.client.eval(&INSERT, &keys, &args).await?;
-        Ok(if inserted == 1 {
-            Insert::Done
-        } else {
-            Insert::Conflict
-        })
-    }
-
-    // Inserts the row as the one its owner's field names; the row named before can't be taken.
-    pub(crate) async fn replace(&self, row: &R) -> StorageResult<Insert> {
-        let Some(owner) = row
-            .owner()
-            .filter(|_| matches!(R::FAMILY.ownership, Ownership::Field))
-        else {
-            return Err(StorageError::msg("only a row owned by field is replaced"));
-        };
-        let id = row.id();
-        let row_key = self.row_key(&id);
-        let deadlines = self.deadlines();
-        let owned = self.owned(owner);
-        let json = rows::encode(row)?;
-        let field = row.owner_field();
-
-        let current = self.client.hget(&owned, field).await?.unwrap_or_default();
-        let current_key = (!current.is_empty()).then(|| self.row_key(&current));
-        let mut keys: Vec<&Key> = vec![&row_key, &deadlines, &owned];
-        keys.extend(&current_key);
-        let args = [
-            json,
-            row.deadline().as_millisecond().to_string(),
-            id,
-            field.to_owned(),
-            current,
-        ];
-        let inserted: i64 = self.client.eval(&REPLACE, &keys, &args).await?;
         Ok(if inserted == 1 {
             Insert::Done
         } else {
@@ -192,11 +147,7 @@ impl<R: Expiring> Table<R> {
         let owner = self.owner_index(&row);
         let mut keys: Vec<&Key> = vec![&row_key, &deadlines];
         keys.extend(&owner);
-        let args = [
-            id.to_owned(),
-            ownership::<R>(owner.as_ref()).to_owned(),
-            row.owner_field().to_owned(),
-        ];
+        let args = [id.to_owned(), ownership::<R>(owner.as_ref()).to_owned()];
         let taken: Option<String> = self.client.eval(&TAKE, &keys, &args).await?;
         taken.as_deref().map(rows::decode).transpose()
     }
@@ -228,15 +179,14 @@ impl<R: Expiring> Table<R> {
         };
         let found = Found {
             id: id.to_owned(),
-            field: row.owner_field().to_owned(),
             row: Some(row),
         };
         self.delete_rows(&[found], None, None).await
     }
 
     pub(crate) async fn list_owned(&self, owner: UserId) -> StorageResult<Vec<R>> {
-        let entries = self.owned_entries(owner).await?;
-        let found = self.find(entries).await?;
+        let ids = self.owned_ids(owner).await?;
+        let found = self.find(ids).await?;
         Ok(found.into_iter().filter_map(|found| found.row).collect())
     }
 
@@ -245,9 +195,9 @@ impl<R: Expiring> Table<R> {
         owner: UserId,
         except: Option<&str>,
     ) -> StorageResult<u64> {
-        let mut entries = self.owned_entries(owner).await?;
-        entries.retain(|(_, id)| Some(id.as_str()) != except);
-        let found = self.find(entries).await?;
+        let mut ids = self.owned_ids(owner).await?;
+        ids.retain(|id| Some(id.as_str()) != except);
+        let found = self.find(ids).await?;
         // Only the ids read above go: a row inserted since keeps its entry, so a later delete or
         // list still finds it.
         self.delete_rows(&found, Some(owner), None).await
@@ -258,8 +208,8 @@ impl<R: Expiring> Table<R> {
         owner: UserId,
         matches: impl Fn(&R) -> bool,
     ) -> StorageResult<u64> {
-        let entries = self.owned_entries(owner).await?;
-        let mut found = self.find(entries).await?;
+        let ids = self.owned_ids(owner).await?;
+        let mut found = self.find(ids).await?;
         found.retain(|found| found.row.as_ref().is_some_and(&matches));
         self.delete_rows(&found, Some(owner), None).await
     }
@@ -283,10 +233,9 @@ impl<R: Expiring> Table<R> {
             .client
             .zmembers_due(&self.deadlines(), cutoff_ms, PURGE_BATCH)
             .await?;
-        let entries = ids.into_iter().map(|id| (String::new(), id)).collect();
         Ok(Due {
             cutoff_ms,
-            rows: self.find(entries).await?,
+            rows: self.find(ids).await?,
         })
     }
 
@@ -296,37 +245,22 @@ impl<R: Expiring> Table<R> {
         self.delete_rows(&due.rows, None, Some(due.cutoff_ms)).await
     }
 
-    // Each entry is a field in the owner's index (empty for a set) and the row id it names.
-    async fn owned_entries(&self, owner: UserId) -> StorageResult<Vec<(String, String)>> {
+    async fn owned_ids(&self, owner: UserId) -> StorageResult<Vec<String>> {
         let owned = self.owned(owner);
         match R::FAMILY.ownership {
             Ownership::None => Ok(Vec::new()),
-            Ownership::Set => Ok(self
-                .client
-                .zmembers(&owned)
-                .await?
-                .into_iter()
-                .map(|id| (String::new(), id))
-                .collect()),
-            Ownership::Field => self.client.hgetall(&owned).await,
+            Ownership::Set => self.client.zmembers(&owned).await,
         }
     }
 
-    async fn find(&self, entries: Vec<(String, String)>) -> StorageResult<Vec<Found<R>>> {
-        let keys: Vec<Key> = entries.iter().map(|(_, id)| self.row_key(id)).collect();
+    async fn find(&self, ids: Vec<String>) -> StorageResult<Vec<Found<R>>> {
+        let keys: Vec<Key> = ids.iter().map(|id| self.row_key(id)).collect();
         let raws = self.client.mget(&keys).await?;
-        entries
-            .into_iter()
+        ids.into_iter()
             .zip(raws)
-            .map(|((field, id), raw)| {
+            .map(|(id, raw)| {
                 let row: Option<R> = raw.as_deref().map(rows::decode).transpose()?;
-                Ok(Found {
-                    field: row
-                        .as_ref()
-                        .map_or(field, |row| row.owner_field().to_owned()),
-                    id,
-                    row,
-                })
+                Ok(Found { id, row })
             })
             .collect()
     }
@@ -344,7 +278,7 @@ impl<R: Expiring> Table<R> {
         let deadlines = self.deadlines();
         let mut row_keys: Vec<Vec<Key>> = Vec::with_capacity(found.len());
         let mut args = vec![cutoff_ms.map_or_else(|| "+inf".to_owned(), |ms| ms.to_string())];
-        for Found { id, field, row } in found {
+        for Found { id, row } in found {
             let lookups = row
                 .as_ref()
                 .map(|row| row.lookups(self.keys()))
@@ -358,7 +292,6 @@ impl<R: Expiring> Table<R> {
                 id.clone(),
                 lookups.len().to_string(),
                 ownership::<R>(owner_index.as_ref()).to_owned(),
-                field.clone(),
             ]);
             let mut declared = vec![self.row_key(id)];
             declared.extend(lookups);
@@ -375,7 +308,6 @@ fn ownership<R: Expiring>(owner_index: Option<&Key>) -> &'static str {
     match (R::FAMILY.ownership, owner_index) {
         (_, None) | (Ownership::None, _) => "none",
         (Ownership::Set, Some(_)) => "set",
-        (Ownership::Field, Some(_)) => "field",
     }
 }
 

@@ -40,5 +40,4 @@ crate::stores::sqlx_stores! {
     read_ts: crate::common::read_ts_sqlite,
     read_opt_ts: crate::common::read_opt_ts_sqlite,
     take: returning,
-    replace_link: upsert,
 }

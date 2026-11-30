@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use doorman_core::error::{StorageError, StorageResult};
-use doorman_core::storage::{EmailLink, EmailLinkStore, TokenHash, UserId};
+use doorman_core::storage::{EmailLink, EmailLinkPurpose, EmailLinkStore, TokenHash, UserId};
 use jiff::Timestamp;
 
 use crate::db::{self, RedbHandle};
@@ -35,11 +35,6 @@ impl RedbEmailLinkStore {
 #[async_trait]
 impl EmailLinkStore for RedbEmailLinkStore {
     async fn put_link(&self, link: EmailLink) -> StorageResult<()> {
-        if link.user_id().is_some() {
-            return Err(StorageError::msg(
-                "put_link is for unowned links; use replace_link for user-owned links",
-            ));
-        }
         self.handle
             .write(move |wtxn| {
                 let mut links = Writer::<EmailLink>::open(wtxn)?;
@@ -47,36 +42,6 @@ impl EmailLinkStore for RedbEmailLinkStore {
                     return Err(StorageError::conflict(
                         "email link token hash already exists",
                     ));
-                }
-                Ok(())
-            })
-            .await
-    }
-
-    async fn replace_link(&self, link: EmailLink) -> StorageResult<()> {
-        let Some(owner) = link.user_id() else {
-            return Err(StorageError::msg(
-                "replace_link requires a user-owned link; use put_link for unowned links",
-            ));
-        };
-        self.handle
-            .write(move |wtxn| {
-                let mut links = Writer::<EmailLink>::open(wtxn)?;
-                if !links.insert(&link)? {
-                    return Err(StorageError::conflict(
-                        "email link token hash already exists",
-                    ));
-                }
-                let key = link.key();
-                let purpose = link.purpose();
-                for other in links.owned_keys(owner)? {
-                    if other != key
-                        && links
-                            .get(&other)?
-                            .is_some_and(|other| other.purpose() == purpose)
-                    {
-                        links.remove(&other)?;
-                    }
                 }
                 Ok(())
             })
@@ -90,9 +55,31 @@ impl EmailLinkStore for RedbEmailLinkStore {
             .await
     }
 
-    async fn delete_links_for_user(&self, user_id: UserId) -> StorageResult<u64> {
+    async fn delete_links_for_user(
+        &self,
+        user_id: UserId,
+        purpose: Option<EmailLinkPurpose>,
+    ) -> StorageResult<u64> {
         self.handle
-            .write(move |wtxn| Writer::<EmailLink>::open(wtxn)?.remove_owned(user_id, None))
+            .write(move |wtxn| {
+                let mut links = Writer::<EmailLink>::open(wtxn)?;
+                match purpose {
+                    None => links.remove_owned(user_id, None),
+                    Some(purpose) => {
+                        let mut removed = 0;
+                        for key in links.owned_keys(user_id)? {
+                            if links
+                                .get(&key)?
+                                .is_some_and(|link| link.purpose() == purpose)
+                                && links.remove(&key)?
+                            {
+                                removed += 1;
+                            }
+                        }
+                        Ok(removed)
+                    }
+                }
+            })
             .await
     }
 

@@ -139,15 +139,6 @@ pub(crate) fn session_id_str(id: SessionId) -> String {
     id.0.to_string()
 }
 
-// User-owned links are keyed by owner and purpose so `replace_one` swaps the previous link
-// atomically; unowned signup links are keyed by their token hash so several can coexist.
-pub(crate) fn email_link_id(link: &EmailLink) -> String {
-    match link.user_id() {
-        Some(user_id) => format!("{}:{}", user_id.0, purpose_str(link.purpose())),
-        None => format!("signup:{}", hex(&link.token_hash.0)),
-    }
-}
-
 pub(crate) fn token_hash_bson(hash: &TokenHash) -> Binary {
     to_binary(hash.0.to_vec())
 }
@@ -237,8 +228,7 @@ pub(crate) fn session_from_doc(doc: &Document) -> StorageResult<Session> {
 
 pub(crate) fn email_link_to_doc(token: &EmailLink) -> Document {
     let mut doc = doc! {
-        "_id": email_link_id(token),
-        "token_hash": token_hash_bson(&token.token_hash),
+        "_id": token_hash_bson(&token.token_hash),
         "purpose": purpose_str(token.purpose()),
         "created_at": to_bson_dt(token.created_at),
         "expires_at": to_bson_dt(token.expires_at),
@@ -265,7 +255,7 @@ pub(crate) fn email_link_from_doc(doc: &Document) -> StorageResult<EmailLink> {
     let new_email = get_opt_str(doc, "new_email")?;
     let session_id = get_opt_uuid(doc, "session_id")?.map(SessionId);
     Ok(EmailLink {
-        token_hash: get_token_hash(doc, "token_hash")?,
+        token_hash: get_token_hash(doc, "_id")?,
         kind: email_link_kind_from_parts(&purpose, user_id, owner_email, new_email, session_id)?,
         created_at: get_dt(doc, "created_at")?,
         expires_at: get_dt(doc, "expires_at")?,

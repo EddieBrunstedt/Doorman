@@ -8,10 +8,10 @@ use crate::clock::Clock;
 use crate::error::{StorageError, StorageResult};
 use crate::rate_limit::{RateLimitDecision, RateLimitKey, RateLimitPolicy, RateLimiter};
 use crate::storage::{
-    DpopProofId, DpopProofStore, EmailLink, EmailLinkStore, ExpiringStores, PasskeyChallengeStore,
-    PasskeyStore, PasskeyUse, RecordStores, Session, SessionId, SessionStore, Storage,
-    StoredPasskey, StoredPasskeyAuthentication, StoredPasskeyRegistration, TokenHash,
-    UsedDpopProof, User, UserId, UserStatus, UserStore,
+    DpopProofId, DpopProofStore, EmailLink, EmailLinkPurpose, EmailLinkStore, ExpiringStores,
+    PasskeyChallengeStore, PasskeyStore, PasskeyUse, RecordStores, Session, SessionId,
+    SessionStore, Storage, StoredPasskey, StoredPasskeyAuthentication, StoredPasskeyRegistration,
+    TokenHash, UsedDpopProof, User, UserId, UserStatus, UserStore,
 };
 use crate::sync;
 
@@ -333,31 +333,10 @@ impl InMemoryEmailLinkStore {
 #[async_trait]
 impl EmailLinkStore for InMemoryEmailLinkStore {
     async fn put_link(&self, link: EmailLink) -> StorageResult<()> {
-        if link.user_id().is_some() {
-            return Err(StorageError::msg(
-                "put_link is for unowned links; use replace_link for user-owned links",
-            ));
-        }
         let mut state = self.lock();
         if state.iter().any(|t| t.token_hash == link.token_hash) {
             return Err(StorageError::conflict("email link token hash collision"));
         }
-        state.push(link);
-        Ok(())
-    }
-
-    async fn replace_link(&self, link: EmailLink) -> StorageResult<()> {
-        let Some(owner) = link.user_id() else {
-            return Err(StorageError::msg(
-                "replace_link requires a user-owned link; use put_link for unowned links",
-            ));
-        };
-        let mut state = self.lock();
-        if state.iter().any(|t| t.token_hash == link.token_hash) {
-            return Err(StorageError::conflict("email link token hash collision"));
-        }
-        let purpose = link.purpose();
-        state.retain(|t| !(t.user_id() == Some(owner) && t.purpose() == purpose));
         state.push(link);
         Ok(())
     }
@@ -368,10 +347,16 @@ impl EmailLinkStore for InMemoryEmailLinkStore {
         Ok(pos.map(|i| state.remove(i)))
     }
 
-    async fn delete_links_for_user(&self, user_id: UserId) -> StorageResult<u64> {
+    async fn delete_links_for_user(
+        &self,
+        user_id: UserId,
+        purpose: Option<EmailLinkPurpose>,
+    ) -> StorageResult<u64> {
         let mut state = self.lock();
         let before = state.len();
-        state.retain(|t| t.user_id() != Some(user_id));
+        state.retain(|t| {
+            !(t.user_id() == Some(user_id) && purpose.is_none_or(|p| t.purpose() == p))
+        });
         Ok((before - state.len()) as u64)
     }
 

@@ -447,11 +447,13 @@ impl EmailLink {
 pub trait EmailLinkStore: Send + Sync {
     async fn put_link(&self, link: EmailLink) -> StorageResult<()>;
 
-    async fn replace_link(&self, link: EmailLink) -> StorageResult<()>;
-
     async fn redeem_link(&self, hash: &TokenHash) -> StorageResult<Option<EmailLink>>;
 
-    async fn delete_links_for_user(&self, user_id: UserId) -> StorageResult<u64>;
+    async fn delete_links_for_user(
+        &self,
+        user_id: UserId,
+        purpose: Option<EmailLinkPurpose>,
+    ) -> StorageResult<u64>;
 
     async fn purge_expired(&self, now: Timestamp) -> StorageResult<u64>;
 }

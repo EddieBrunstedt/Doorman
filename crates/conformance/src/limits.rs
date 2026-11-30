@@ -121,7 +121,7 @@ pub(crate) async fn expiring_hold_values_at_core_limits(stores: &ExpiringStores)
         };
         stores
             .email_links
-            .replace_link(email_change.clone())
+            .put_link(email_change.clone())
             .await
             .expect("issue the longest link");
         assert_eq!(

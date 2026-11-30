@@ -126,7 +126,7 @@ impl UserManager {
         };
 
         let confirmation_url = if in_use {
-            match self.link.clear_email_change(&user, session_id).await {
+            match self.link.clear_email_change(&user).await {
                 Ok(None) => None,
                 Ok(Some(refusal)) => {
                     tracing::warn!(outcome = ?refusal, "email change request refused");

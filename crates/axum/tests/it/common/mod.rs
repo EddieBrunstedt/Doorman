@@ -103,9 +103,11 @@ pub fn harness_rate_limiting(clock: Arc<dyn Clock>) -> RateLimiting {
         limiter: Arc::new(InMemoryRateLimiter::new(clock)),
         limits: RateLimits {
             signup_request_per_ip: None,
+            signup_request_per_email_per_ip: None,
             signup_request_per_email: None,
             recovery_request_per_ip: None,
-            recovery_request_per_email: None,
+            recovery_request_per_email_per_ip: None,
+            recovery_request_per_email_per_ip_daily: None,
             recovery_request_per_email_daily: None,
             email_change_request_per_ip: None,
             email_change_request_per_user: None,

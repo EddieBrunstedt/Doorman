@@ -39,5 +39,4 @@ crate::stores::sqlx_stores! {
     read_ts: crate::common::read_ts_mysql,
     read_opt_ts: crate::common::read_opt_ts_mysql,
     take: txn,
-    replace_link: update_or_insert,
 }
